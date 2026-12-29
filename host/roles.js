@@ -1,0 +1,507 @@
+const ROLE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/
+const ROLE_NAME_MAX = 80
+const ROLE_DESCRIPTION_MAX = 2000
+const ROLE_FIELD_MAX = 256
+const MAX_ROLES = 50
+const ROLE_TOOL_NAME = 'subagent_role'
+const CHILD_NAME = /^[a-z][a-z0-9-]{0,31}$/
+
+/** Error with a stable code and owner-facing message. */
+export class RolesError extends Error {
+  constructor(code, message, status = 400) {
+    super(message)
+    this.name = 'RolesError'
+    this.code = code
+    this.status = status
+  }
+}
+
+function objectValue(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function requiredText(value, field, max) {
+  if (typeof value !== 'string') throw new RolesError('roles/invalid', `${field} must be a string.`)
+  const text = value.trim()
+  if (text.length === 0) throw new RolesError('roles/invalid', `${field} is required.`)
+  if (text.length > max) throw new RolesError('roles/invalid', `${field} may be at most ${max} characters.`)
+  return text
+}
+
+function optionalText(value, field, max) {
+  if (value === undefined || value === null) return ''
+  if (typeof value !== 'string') throw new RolesError('roles/invalid', `${field} must be a string.`)
+  const text = value.trim()
+  if (text.length > max) throw new RolesError('roles/invalid', `${field} may be at most ${max} characters.`)
+  return text
+}
+
+function slugOf(name) {
+  const slug = name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48)
+  return slug.length === 0 ? 'role' : slug
+}
+
+function routeKey(provider, model, effort) {
+  return `${provider}\u0000${model}\u0000${effort ?? ''}`
+}
+
+function configuredRoles(config) {
+  const value = config?.roles
+  if (Array.isArray(value)) return value
+  if (value !== null && typeof value === 'object' && typeof value.get === 'function') {
+    const current = value.get()
+    return Array.isArray(current) ? current : []
+  }
+  return []
+}
+
+function enabledRoles(config) {
+  return readRoles(config).filter(role =>
+    role.enabled && role.agentPreset.length > 0 && role.provider.length > 0 && role.model.length > 0)
+}
+
+/**
+ * Read saved roles, keeping malformed entries visible for repair.
+ * @param config - Saved plugin configuration.
+ * @returns Role rows in saved order.
+ */
+export function readRoles(config) {
+  const raw = configuredRoles(config)
+  return raw.filter(objectValue).map((role, index) => ({
+    id: typeof role.id === 'string' && role.id.length > 0 ? role.id : `role-${index + 1}`,
+    name: typeof role.name === 'string' ? role.name : 'Unnamed role',
+    description: typeof role.description === 'string' ? role.description : '',
+    enabled: role.enabled !== false,
+    agentPreset: typeof role.agentPreset === 'string' ? role.agentPreset : '',
+    provider: typeof role.provider === 'string' ? role.provider : '',
+    model: typeof role.model === 'string' ? role.model : '',
+    ...(typeof role.reasoningEffort === 'string' && role.reasoningEffort.length > 0
+      ? { reasoningEffort: role.reasoningEffort }
+      : {}),
+  }))
+}
+
+async function validatePreset(agentPresets, id) {
+  let preset
+  try {
+    preset = await agentPresets.resolve(id)
+  } catch {
+    throw new RolesError('roles/preset-invalid', `Unknown agent preset: ${id}`, 400)
+  }
+  if (preset.broken !== undefined) {
+    throw new RolesError('roles/preset-invalid', `Agent preset ${id} is currently broken: ${preset.broken}`, 400)
+  }
+}
+
+async function validateRoute(llm, provider, model, reasoningEffort, cache) {
+  const key = routeKey(provider, model, reasoningEffort)
+  if (cache.has(key)) return
+  let inCatalog
+  try {
+    inCatalog = await llm.isModelInCatalog(provider, model)
+  } catch (error) {
+    throw new RolesError('roles/model-invalid', `The provider model catalog could not be read for ${provider}/${model}: ${error instanceof Error ? error.message : String(error)}`)
+  }
+  if (!inCatalog) {
+    throw new RolesError('roles/model-invalid', `${provider}/${model} is not in the provider's live model catalog.`)
+  }
+  try {
+    await llm.resolveCallConfig({
+      provider,
+      model,
+      ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+    })
+  } catch (error) {
+    throw new RolesError('roles/model-invalid', `The model route is not available: ${error instanceof Error ? error.message : String(error)}`)
+  }
+  cache.set(key, true)
+}
+
+async function validateRoles(ctx, rawRoles) {
+  if (!Array.isArray(rawRoles)) throw new RolesError('roles/invalid', 'roles must be an array.')
+  if (rawRoles.length > MAX_ROLES) throw new RolesError('roles/invalid', `At most ${MAX_ROLES} roles are supported.`)
+  const llm = ctx.get('llm')
+  const agentPresets = ctx.get('agentPresets')
+  if (llm === undefined || agentPresets === undefined) {
+    throw new RolesError('roles/unavailable', 'The model catalog or agent preset registry is unavailable.', 503)
+  }
+  const roles = []
+  const names = new Set()
+  const providedIds = new Set()
+  for (const raw of rawRoles) {
+    if (!objectValue(raw)) throw new RolesError('roles/invalid', 'Each role must be an object.')
+    const name = requiredText(raw.name, 'Role name', ROLE_NAME_MAX)
+    const folded = name.toLocaleLowerCase()
+    if (names.has(folded)) throw new RolesError('roles/duplicate-name', `Role names must be unique; "${name}" appears more than once.`)
+    names.add(folded)
+    const description = optionalText(raw.description, 'Role description', ROLE_DESCRIPTION_MAX)
+    if (raw.enabled !== undefined && typeof raw.enabled !== 'boolean') {
+      throw new RolesError('roles/invalid', 'enabled must be a boolean.')
+    }
+    const enabled = raw.enabled !== false
+    const agentPreset = requiredText(raw.agentPreset, 'Agent preset', ROLE_FIELD_MAX)
+    const provider = requiredText(raw.provider, 'Provider', ROLE_FIELD_MAX)
+    const model = requiredText(raw.model, 'Model', ROLE_FIELD_MAX)
+    let reasoningEffort
+    if (raw.reasoningEffort !== undefined && raw.reasoningEffort !== null && raw.reasoningEffort !== '') {
+      reasoningEffort = requiredText(raw.reasoningEffort, 'Reasoning effort', ROLE_FIELD_MAX)
+    }
+    let id
+    if (raw.id !== undefined && raw.id !== null && raw.id !== '') {
+      if (typeof raw.id !== 'string' || !ROLE_ID.test(raw.id)) {
+        throw new RolesError('roles/invalid', 'Role ids must be lower-case letters, digits, and hyphens.')
+      }
+      if (providedIds.has(raw.id)) throw new RolesError('roles/duplicate-id', `Role id "${raw.id}" appears more than once.`)
+      providedIds.add(raw.id)
+      id = raw.id
+    }
+    roles.push({
+      ...(id === undefined ? {} : { id }),
+      name,
+      description,
+      enabled,
+      agentPreset,
+      provider,
+      model,
+      ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+    })
+  }
+  const usedIds = new Set(providedIds)
+  for (const role of roles) {
+    if (role.id !== undefined) continue
+    const base = slugOf(role.name)
+    let id = base
+    let suffix = 2
+    while (usedIds.has(id)) {
+      id = `${base}-${suffix}`
+      suffix += 1
+    }
+    usedIds.add(id)
+    role.id = id
+  }
+  const presetCache = new Map()
+  for (const role of roles) {
+    if (presetCache.has(role.agentPreset)) continue
+    await validatePreset(agentPresets, role.agentPreset)
+    presetCache.set(role.agentPreset, true)
+  }
+  const routeCache = new Map()
+  for (const role of roles) {
+    await validateRoute(llm, role.provider, role.model, role.reasoningEffort, routeCache)
+  }
+  return roles
+}
+
+function errorMessage(error) {
+  return error instanceof Error ? error.message : String(error)
+}
+
+async function modelOptions(ctx) {
+  const llm = ctx.get('llm')
+  const agentPresets = ctx.get('agentPresets')
+  if (llm === undefined || agentPresets === undefined) {
+    throw new RolesError('roles/unavailable', 'The model catalog or agent preset registry is unavailable.', 503)
+  }
+  const [presets, providers] = await Promise.all([
+    agentPresets.list(),
+    Promise.resolve(llm.listProviders()),
+  ])
+  const models = {}
+  const modelErrors = {}
+  await Promise.all(providers.map(async provider => {
+    try {
+      models[provider.id] = (await llm.listModels(provider.id)).map(model => ({
+        id: model.id,
+        name: model.name,
+        ...(model.description === undefined ? {} : { description: model.description }),
+      }))
+    } catch (error) {
+      models[provider.id] = []
+      modelErrors[provider.id] = errorMessage(error)
+    }
+  }))
+  return {
+    presets: presets.map(preset => ({
+      id: preset.id,
+      ...(preset.name === undefined ? {} : { name: preset.name }),
+      ...(preset.description === undefined ? {} : { description: preset.description }),
+      ...(preset.broken === undefined ? {} : { broken: preset.broken }),
+    })),
+    providers: providers.map(provider => ({ id: provider.id, name: provider.name })),
+    models,
+    modelErrors,
+  }
+}
+
+/**
+ * Serve the role editor or one model's valid efforts.
+ * @param ctx - Host context.
+ * @param config - Saved plugin configuration.
+ * @param query - Request query parameters.
+ * @returns Role rows and editor options, or model efforts.
+ */
+export async function roleEditor(ctx, config, query) {
+  const provider = query.get('provider')
+  const model = query.get('model')
+  if (provider !== null || model !== null) {
+    if (provider === null || provider.length === 0 || model === null || model.length === 0) {
+      throw new RolesError('roles/invalid', 'provider and model are both required.')
+    }
+    if (provider.length > ROLE_FIELD_MAX || model.length > ROLE_FIELD_MAX) {
+      throw new RolesError('roles/invalid', 'provider and model are too long.')
+    }
+    const llm = ctx.get('llm')
+    if (llm === undefined) throw new RolesError('roles/unavailable', 'The model catalog is unavailable.', 503)
+    let info
+    try {
+      info = await llm.resolveModelInfo(provider, model)
+    } catch (error) {
+      throw new RolesError('roles/model-invalid', `The model route could not be read: ${errorMessage(error)}`)
+    }
+    return {
+      provider,
+      model,
+      efforts: info.reasoning?.efforts ?? [],
+      defaultEffort: info.reasoning?.defaultEffort ?? null,
+    }
+  }
+  return { roles: readRoles(config), ...await modelOptions(ctx) }
+}
+
+/**
+ * Validate and save the complete role list.
+ * @param ctx - Host context.
+ * @param config - Saved plugin configuration.
+ * @param body - Request payload with a roles array.
+ * @returns The normalized saved roles.
+ */
+export async function saveRoles(ctx, config, body) {
+  if (!objectValue(body)) throw new RolesError('roles/invalid', 'A JSON object is required.')
+  const roles = await validateRoles(ctx, body.roles)
+  const editor = ctx.get('configEditor')
+  const entry = ctx.fiber?.entry
+  if (editor === undefined || entry === undefined) {
+    throw new RolesError('roles/config-unavailable', 'This profile cannot save plugin configuration.', 503)
+  }
+  try {
+    await editor.edit(entry, current => ({ ...current, roles }))
+  } catch (error) {
+    throw new RolesError('roles/save-failed', `The role configuration could not be saved: ${errorMessage(error)}`, 409)
+  }
+  return { roles }
+}
+
+function roleToolDescription(roles) {
+  const lines = roles.map(role => {
+    const description = role.description.length > 240 ? `${role.description.slice(0, 237)}...` : role.description
+    return `- ${role.id} — ${role.name}${description.length > 0 ? `: ${description}` : ''}`
+  })
+  return [
+    'Delegate a self-contained task to one of the configured subagent roles.',
+    'The role fixes the child agent preset, LLM provider, model, and reasoning effort.',
+    'This tool has no model, provider, or effort fields; choose only a role and the task.',
+    'The child does not share this conversation, so include everything it needs.',
+    'The tool returns immediately; the runtime delivers the child result when it finishes.',
+    'Enabled roles:',
+    ...lines,
+  ].join('\n')
+}
+
+function currentPreset(scope, agent) {
+  const registry = scope.get('agentPresets')
+  if (registry === undefined) return undefined
+  return registry.composedPreset(agent.ctx) ?? registry.presetForSession(agent.session) ?? undefined
+}
+
+/**
+ * Register the role-aware tool and hide it from Chat and Minimal sessions.
+ * @param ctx - Host context.
+ * @param config - Saved plugin configuration.
+ */
+export function registerRoleTool(ctx, config) {
+  let refresh = () => {}
+  ctx.inject(['tools', 'subagents'], scope => {
+    let disposeTool
+    const publish = () => {
+      if (disposeTool !== undefined) {
+        disposeTool()
+        disposeTool = undefined
+      }
+      const roles = enabledRoles(config)
+      if (roles.length === 0) return
+      const choices = roles.map(role => role.id)
+      const definition = {
+        name: ROLE_TOOL_NAME,
+        description: roleToolDescription(roles),
+        parameters: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            role: {
+              type: 'string',
+              enum: choices,
+              description: 'Configured role id to run. The role fixes its preset, provider, model, and reasoning effort.',
+            },
+            task: {
+              type: 'string',
+              description: 'The complete, self-contained task for the role. The child does not share this conversation, so include everything it needs.',
+            },
+            name: {
+              type: 'string',
+              description: 'Optional short name for the subagent, unique among the subagents you create: lower-case letters, digits, and hyphens, starting with a letter, at most 32 characters; lead is reserved for the root agent.',
+            },
+          },
+          required: ['role', 'task'],
+        },
+        output: {
+          schema: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              kind: { type: 'string', const: 'activation' },
+              name: { type: 'string' },
+              role: { type: 'string' },
+            },
+            required: ['kind', 'name', 'role'],
+          },
+          render: (args, value) => [{ type: 'text', text: `started subagent ${value.name} as role ${value.role}` }],
+          presentationMeta: (args, value) => ({ kind: value.kind, name: value.name, role: value.role }),
+        },
+        isConcurrencySafe: () => true,
+        host: 'independent',
+        guidance: {
+          section: 'tool:subagent',
+          order: 'TOOL_SUBAGENT',
+          retirement: 'The subagent role delegation tool is no longer available. Its instructions no longer apply.',
+          text: 'Use `subagent_role` for a configured role. The role fixes its agent preset, provider, model, and reasoning effort. Choose a role id from the enabled roles listed in the tool description.',
+        },
+        async execute(args, exec) {
+          if (!objectValue(args)) throw new Error('subagent_role expects an object with role and task.')
+          for (const key of Object.keys(args)) {
+            if (key !== 'role' && key !== 'task' && key !== 'name') {
+              throw new Error(`subagent_role does not accept "${key}". The role fixes the model and effort.`)
+            }
+          }
+          if (typeof args.role !== 'string' || typeof args.task !== 'string') {
+            throw new Error('subagent_role requires a role id and a task.')
+          }
+          const task = args.task.trim()
+          if (task.length === 0) throw new Error('The subagent task is empty.')
+          if (task.length > 262144) throw new Error('The subagent task is too long.')
+          if (args.name !== undefined) {
+            if (typeof args.name !== 'string' || !CHILD_NAME.test(args.name) || args.name === 'lead') {
+              throw new Error('Subagent names must be lower-case letters, digits, and hyphens, starting with a letter, at most 32 characters; lead is reserved.')
+            }
+          }
+          const role = enabledRoles(config).find(candidate => candidate.id === args.role)
+          if (role === undefined) {
+            throw new Error(`Unknown or disabled role: ${args.role}. Use a role id listed by subagent_role.`)
+          }
+          const parent = exec.agent
+          if (parent === undefined) throw new Error('subagent_role requires a calling agent.')
+          const preset = currentPreset(scope, parent)
+          if (preset === 'chat' || preset === 'minimal') {
+            throw new Error('subagent_role is not available in Chat or Minimal sessions.')
+          }
+          const spawn = scope.subagents.getProvider('spawn')
+          if (spawn === undefined) throw new Error('The in-process spawn subagent backend is unavailable.')
+          if (spawn.capabilities.agentPreset !== true || spawn.capabilities.agentOptions !== true) {
+            throw new Error('The in-process spawn subagent backend cannot apply role presets and model options.')
+          }
+          const registry = scope.get('agentPresets')
+          if (registry === undefined) throw new Error('The agent preset registry is unavailable.')
+          try {
+            const resolved = await registry.resolve(role.agentPreset)
+            if (resolved.broken !== undefined) throw new Error(`Agent preset ${role.agentPreset} is broken: ${resolved.broken}`)
+          } catch (error) {
+            throw new Error(`The configured role preset is unavailable: ${errorMessage(error)}`)
+          }
+          const llm = scope.get('llm')
+          if (llm === undefined) throw new Error('The LLM runtime is unavailable.')
+          try {
+            const found = await llm.isModelInCatalog(role.provider, role.model)
+            if (!found) throw new Error(`${role.provider}/${role.model} is not in the provider's live model catalog.`)
+            await llm.resolveCallConfig({
+              provider: role.provider,
+              model: role.model,
+              ...(role.reasoningEffort === undefined ? {} : { reasoningEffort: role.reasoningEffort }),
+            })
+          } catch (error) {
+            throw new Error(`The configured role model is unavailable: ${errorMessage(error)}`)
+          }
+          exec.signal.throwIfAborted()
+          const maxDepth = scope.subagents.resolveMaxDepth()
+          const started = await scope.subagents.startActivation({
+            provider: 'spawn',
+            label: role.name,
+            ...(args.name === undefined ? {} : { name: args.name }),
+            prompt: [{ type: 'text', text: task }],
+            parent,
+            agentPreset: role.agentPreset,
+            agentOptions: {
+              provider: role.provider,
+              model: role.model,
+              ...(role.reasoningEffort === undefined ? {} : { reasoningEffort: role.reasoningEffort }),
+            },
+            ...(maxDepth === undefined ? {} : { maxDepth }),
+            signal: exec.signal,
+            delivery: 'parent',
+          })
+          return { kind: 'activation', name: started.name, role: role.id }
+        },
+      }
+      disposeTool = scope.effect(() => scope.tools.register(definition), 'dsh-plus: subagent_role tool')
+    }
+    refresh = publish
+
+    const restrictions = new Map()
+    const hideInPreset = agent => {
+      const preset = currentPreset(scope, agent)
+      const hidden = preset === 'chat' || preset === 'minimal'
+      const existing = restrictions.get(agent.id)
+      if (hidden && existing === undefined) {
+        const tools = agent.ctx.get('tools')
+        if (tools === undefined) return
+        restrictions.set(agent.id, tools.restrict({ deny: [ROLE_TOOL_NAME] }))
+      } else if (!hidden && existing !== undefined) {
+        existing()
+        restrictions.delete(agent.id)
+      }
+    }
+    const syncAgent = agent => {
+      try {
+        hideInPreset(agent)
+      } catch {
+        // Visibility is best effort; execute() still refuses Chat and Minimal.
+      }
+    }
+    const syncAgents = () => {
+      for (const agent of scope.get('agents')?.list() ?? []) syncAgent(agent)
+    }
+    syncAgents()
+    scope.on('agent/created', ({ agent }) => { syncAgent(agent) }, { global: true })
+    scope.on('agent/disposed', ({ agent }) => {
+      const disposal = restrictions.get(agent.id)
+      if (disposal !== undefined) {
+        try { disposal() } catch { /* the agent context already owns the mask */ }
+        restrictions.delete(agent.id)
+      }
+    }, { global: true })
+    scope.on('session/event', (session, event) => {
+      if (event?.type !== 'agent-preset/selected') return
+      const agent = scope.get('agents')?.get(session.id)
+      if (agent !== undefined) syncAgent(agent)
+    }, { global: true })
+    scope.effect(() => () => {
+      if (refresh === publish) refresh = () => {}
+      if (disposeTool !== undefined) {
+        disposeTool()
+        disposeTool = undefined
+      }
+      for (const disposal of restrictions.values()) disposal()
+      restrictions.clear()
+    }, 'dsh-plus: role tool lifecycle')
+    publish()
+  })
+  return { refresh: () => refresh() }
+}
