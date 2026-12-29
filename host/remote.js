@@ -176,8 +176,9 @@ function rawResponseHead(statusCode, statusMessage, rawHeaders, overrides = {}) 
 }
 
 class RemoteAccess {
-  constructor(ctx) {
+  constructor(ctx, featureEnabled = () => true) {
     this.ctx = ctx
+    this.featureEnabled = featureEnabled
     this.server = undefined
     this.active = false
     this.current = undefined
@@ -217,7 +218,7 @@ class RemoteAccess {
    * @returns Owner authentication for the exact proxy origin, or undefined for other authorities.
    */
   authorize(request, policy) {
-    if (!this.active || this.authority === undefined || this.origin === undefined) return undefined
+    if (!this.featureEnabled() || !this.active || this.authority === undefined || this.origin === undefined) return undefined
     const host = headerValue(request.headers, 'host')
     if (typeof host !== 'string' || host.toLowerCase() !== this.authority.toLowerCase()) return undefined
     if (headerValue(request.headers, 'sec-fetch-site') === 'cross-site') return { kind: 'deny', status: 403 }
@@ -322,7 +323,7 @@ class RemoteAccess {
   }
 
   async handleHttp(req, res) {
-    if (!this.active) {
+    if (!this.featureEnabled() || !this.active) {
       sendText(res, 503, 'Remote access is off', true)
       req.resume()
       return
@@ -445,7 +446,7 @@ class RemoteAccess {
   }
 
   async handleUpgrade(req, socket, head) {
-    if (!this.active) {
+    if (!this.featureEnabled() || !this.active) {
       socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Length: 0\r\n\r\n')
       return
     }
@@ -535,6 +536,9 @@ class RemoteAccess {
   }
 
   async startNow(body) {
+    if (!this.featureEnabled()) {
+      throw new RemoteAccessError('remote/feature-disabled', 'The remote access feature is disabled.', 409)
+    }
     if (!objectValue(body)) throw new RemoteAccessError('remote/invalid', 'A JSON object is required.')
     if (this.active) {
       if (this.current?.address === body.address) return this.status()
@@ -703,8 +707,9 @@ class RemoteAccess {
 /**
  * Create the Host remote-access controller.
  * @param ctx - Host context.
+ * @param featureEnabled - Whether the Remote access feature is currently enabled.
  * @returns The controller.
  */
-export function createRemoteAccess(ctx) {
-  return new RemoteAccess(ctx)
+export function createRemoteAccess(ctx, featureEnabled = () => true) {
+  return new RemoteAccess(ctx, featureEnabled)
 }

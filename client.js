@@ -6,9 +6,11 @@ window.__ModuleLoader__.load({
     const { useCallback, useEffect, useMemo, useRef, useState } = React
     const NS = 'dshPlus'
     const API = '/dsh-plus/api'
+    const FEATURE_KEYS = ['remoteAccess', 'sessionDelete', 'globalBehaviour', 'skillCatalog', 'subagentRoles']
 
     const en = {
       sections: {
+        plus: 'DSH Plus',
         remoteAccess: 'Remote access',
         globalBehaviour: 'Global behaviour',
         skills: 'Skill catalog',
@@ -21,6 +23,33 @@ window.__ModuleLoader__.load({
         close: 'Close',
         cancel: 'Cancel',
         count: '{count} skills',
+      },
+      plus: {
+        title: 'DSH Plus',
+        description: 'Turn each DSH Plus feature on or off. Disabled features hide their settings page and are unavailable. Changes apply immediately.',
+        saveFailed: 'The feature setting could not be saved.',
+        features: {
+          remoteAccess: {
+            name: 'Remote access',
+            description: 'Let another device on your LAN or Tailscale reach this Desktop session. Turning this off stops a running listener and hides the Remote access page on the Desktop app.',
+          },
+          sessionDelete: {
+            name: 'Session delete',
+            description: 'Add “Delete session…” to the session context menu. Deletion is permanent.',
+          },
+          globalBehaviour: {
+            name: 'Global behaviour',
+            description: 'Edit the DSH-home AGENTS.md file from Settings.',
+          },
+          skillCatalog: {
+            name: 'Skill catalog',
+            description: 'Show the skills in the DSH-home skills folder.',
+          },
+          subagentRoles: {
+            name: 'Subagent roles',
+            description: 'Offer the subagent_role tool for the configured roles.',
+          },
+        },
       },
       global: {
         title: 'Global behaviour',
@@ -166,6 +195,84 @@ window.__ModuleLoader__.load({
       return target
     }
 
+    function normalizeFeatures(value) {
+      const features = {}
+      for (const key of FEATURE_KEYS) {
+        features[key] = value?.[key] !== false
+      }
+      return features
+    }
+
+    function iconSvg(size, ...children) {
+      return h('svg', {
+        width: size,
+        height: size,
+        viewBox: '0 0 24 24',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.5,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': 'true',
+        focusable: 'false',
+        style: { display: 'block' },
+      }, ...children)
+    }
+
+    function DshPlusIcon({ size = 16 }) {
+      return iconSvg(size,
+        h('path', { d: 'M4 7h9M19 7h1M4 17h1M11 17h9' }),
+        h('circle', { cx: 16, cy: 7, r: 2 }),
+        h('circle', { cx: 8, cy: 17, r: 2 }))
+    }
+
+    function RemoteAccessIcon({ size = 16 }) {
+      return iconSvg(size,
+        h('circle', { cx: 12, cy: 12, r: 2 }),
+        h('path', { d: 'M7.7 9.5a5 5 0 0 0 0 5' }),
+        h('path', { d: 'M16.3 9.5a5 5 0 0 1 0 5' }),
+        h('path', { d: 'M4.2 7.5a9 9 0 0 0 0 9' }),
+        h('path', { d: 'M19.8 7.5a9 9 0 0 1 0 9' }))
+    }
+
+    function GlobalBehaviourIcon({ size = 16 }) {
+      return iconSvg(size,
+        h('path', { d: 'M6.5 3h7l5 5v11.5a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 5 19.5V4.5A1.5 1.5 0 0 1 6.5 3Z' }),
+        h('path', { d: 'M13.5 3v5h5' }),
+        h('path', { d: 'M8.5 12.5h7M8.5 16.5h7' }))
+    }
+
+    function SkillCatalogIcon({ size = 16 }) {
+      return iconSvg(size,
+        h('path', { d: 'M12 6.5C10 5.3 7.2 4.5 4 4.5v13c3.2 0 6 .8 8 2' }),
+        h('path', { d: 'M12 6.5c2-1.2 4.8-2 8-2v13c-3.2 0-6 .8-8 2' }),
+        h('path', { d: 'M12 6.5v13' }))
+    }
+
+    function SubagentRolesIcon({ size = 16 }) {
+      return iconSvg(size,
+        h('circle', { cx: 9, cy: 8.5, r: 3 }),
+        h('path', { d: 'M3.5 20a5.5 5.5 0 0 1 11 0' }),
+        h('circle', { cx: 17, cy: 9, r: 2.2 }),
+        h('path', { d: 'M16.5 15.5a4.5 4.5 0 0 1 4.5 4.5' }))
+    }
+
+    function SessionDeleteIcon({ size = 16 }) {
+      return iconSvg(size,
+        h('path', { d: 'M4.5 7h15' }),
+        h('path', { d: 'M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7' }),
+        h('path', { d: 'M6.5 7l.8 11.5A1.5 1.5 0 0 0 8.8 20h6.4a1.5 1.5 0 0 0 1.5-1.5L17.5 7' }),
+        h('path', { d: 'M10 11v5M14 11v5' }))
+    }
+
+    const FEATURE_ICONS = {
+      remoteAccess: RemoteAccessIcon,
+      sessionDelete: SessionDeleteIcon,
+      globalBehaviour: GlobalBehaviourIcon,
+      skillCatalog: SkillCatalogIcon,
+      subagentRoles: SubagentRolesIcon,
+    }
+
     const css = `
 .dsh-plus-section{display:flex;flex-direction:column;gap:24px;max-width:760px;color:var(--dsw-alias-label-primary);font-size:14px;line-height:1.5}
 .dsh-plus-heading{margin:0;font-size:16px;font-weight:500;line-height:24px}
@@ -201,6 +308,17 @@ window.__ModuleLoader__.load({
 .dsh-plus-input:focus-visible,.dsh-plus-select:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
 .dsh-plus-check{display:flex;align-items:center;gap:8px;font-size:14px;line-height:22px}
 .dsh-plus-check input{accent-color:var(--dsw-alias-brand-primary)}
+.dsh-plus-feature-list{display:flex;flex-direction:column;gap:12px}
+.dsh-plus-feature{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:12px;background:var(--dsw-alias-bg-layer-1);padding:16px}
+.dsh-plus-feature-main{display:flex;align-items:flex-start;gap:12px;flex:1;min-width:0}
+.dsh-plus-feature-icon{display:flex;align-items:center;justify-content:center;flex:0 0 auto;width:32px;height:32px;border-radius:8px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary)}
+.dsh-plus-feature-copy{display:flex;flex-direction:column;gap:4px;min-width:0}
+.dsh-plus-switch{appearance:none;box-sizing:border-box;position:relative;flex:0 0 auto;width:40px;height:24px;border-radius:12px;border:0.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);padding:0;margin:2px 0 0;cursor:pointer}
+.dsh-plus-switch::after{content:'';position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:var(--dsw-alias-label-secondary);transition:transform .15s ease,background .15s ease}
+.dsh-plus-switch[aria-checked="true"]{background:var(--dsw-alias-brand-primary);border-color:transparent}
+.dsh-plus-switch[aria-checked="true"]::after{transform:translateX(16px);background:var(--dsw-alias-bg-base)}
+.dsh-plus-switch:disabled{opacity:.5;cursor:default}
+.dsh-plus-switch:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
 .dsh-plus-role .dsh-plus-button{align-self:flex-start}
 .dsh-plus-address-list{display:flex;flex-direction:column;gap:8px}
 .dsh-plus-address{display:flex;align-items:flex-start;gap:8px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:8px;padding:10px 12px;cursor:pointer}
@@ -807,33 +925,136 @@ window.__ModuleLoader__.load({
 
     return {
       inject: ['contextMenus', 'locale', 'remote', 'sessions', 'slots', 'workspaces', 'uiWorkspace'],
-      apply(ctx) {
+      apply(ctx, config) {
         const t = ctx.locale.bind(NS)
         ctx.effect(() => ctx.locale.register(NS, { en: flattenLocale(en) }), 'dsh-plus: locale')
 
+        const featuresRef = config?.features
+        const featuresStore = createStore(normalizeFeatures(featuresRef?.get()))
+        const featureOn = key => featuresStore.get()[key] !== false
+        const registerFeatureSection = (slotsCtx, featureKey, options, component) => {
+          slotsCtx.slots.inject('settings.section', () => {
+            let disposeSection
+            const sync = () => {
+              const enabled = featureOn(featureKey)
+              if (enabled && disposeSection === undefined) {
+                disposeSection = slotsCtx.slots.register({ ...options }, component)
+              } else if (!enabled && disposeSection !== undefined) {
+                disposeSection()
+                disposeSection = undefined
+              }
+            }
+            sync()
+            const unsubscribe = featuresStore.subscribe(sync)
+            return () => {
+              unsubscribe()
+              if (disposeSection !== undefined) {
+                disposeSection()
+                disposeSection = undefined
+              }
+            }
+          })
+        }
+        const registerSettingsIcon = (slotsCtx, id, icon) => {
+          slotsCtx.slots.inject('settings.section.icon', () => slotsCtx.slots.register({
+            name: 'settings.section.icon',
+            id,
+          }, icon))
+        }
+        ctx.effect(() => {
+          if (featuresRef === undefined) return () => {}
+          return featuresRef.subscribe(() => {
+            featuresStore.set(normalizeFeatures(featuresRef.get()))
+          })
+        }, 'dsh-plus: features sync')
+
+        function PlusSettingsSection({ t: sectionT }) {
+          const features = useStore(featuresStore)
+          const [saving, setSaving] = useState(false)
+          const [failure, setFailure] = useState(null)
+
+          const toggle = async key => {
+            if (saving) return
+            setSaving(true)
+            setFailure(null)
+            try {
+              const result = await api('/features', { method: 'POST', body: { [key]: features[key] === false } })
+              if (result?.features === undefined) throw requestError('features/invalid', 'The Host returned an invalid feature list.', 0)
+              featuresStore.set(normalizeFeatures(result.features))
+            } catch (error) {
+              setFailure(error)
+            } finally {
+              setSaving(false)
+            }
+          }
+
+          return h('div', { className: 'dsh-plus-section' },
+            h(Styles),
+            h('h2', { className: 'dsh-plus-heading' }, sectionT('plus.title')),
+            h('p', { className: 'dsh-plus-text' }, sectionT('plus.description')),
+            h('div', { className: 'dsh-plus-feature-list' },
+              FEATURE_KEYS.map(key => {
+                const name = sectionT(`plus.features.${key}.name`)
+                const enabled = features[key] !== false
+                return h('div', { key, className: 'dsh-plus-feature' },
+                  h('div', { className: 'dsh-plus-feature-main' },
+                    h('span', { className: 'dsh-plus-feature-icon' },
+                      h(FEATURE_ICONS[key], { size: 18 })),
+                    h('div', { className: 'dsh-plus-feature-copy' },
+                      h('h3', { className: 'dsh-plus-item-name' }, name),
+                      h('p', { className: 'dsh-plus-text' }, sectionT(`plus.features.${key}.description`)))),
+                  h('button', {
+                    type: 'button',
+                    className: 'dsh-plus-switch',
+                    role: 'switch',
+                    'aria-checked': enabled,
+                    'aria-label': name,
+                    disabled: saving,
+                    onClick: () => { void toggle(key) },
+                  }))
+              }),
+              failure === null ? null : h(ErrorNotice, {
+                message: `${sectionT('plus.saveFailed')} ${failure.message}`,
+              })))
+        }
+
         ctx.slots.inject('settings.section', () => ctx.slots.register({
+          name: 'settings.section',
+          id: 'dsh-plus-features',
+          order: 21,
+          label: () => t('sections.plus'),
+          locale: NS,
+        }, PlusSettingsSection))
+
+        registerFeatureSection(ctx, 'globalBehaviour', {
           name: 'settings.section',
           id: 'dsh-plus-global-behaviour',
           order: 31,
           label: () => t('sections.globalBehaviour'),
           locale: NS,
-        }, GlobalBehaviourSection))
+        }, GlobalBehaviourSection)
 
-        ctx.slots.inject('settings.section', () => ctx.slots.register({
+        registerFeatureSection(ctx, 'skillCatalog', {
           name: 'settings.section',
           id: 'dsh-plus-skills',
           order: 32,
           label: () => t('sections.skills'),
           locale: NS,
-        }, SkillSection))
+        }, SkillSection)
 
-        ctx.slots.inject('settings.section', () => ctx.slots.register({
+        registerFeatureSection(ctx, 'subagentRoles', {
           name: 'settings.section',
           id: 'dsh-plus-subagent-roles',
           order: 33,
           label: () => t('sections.subagentRoles'),
           locale: NS,
-        }, SubagentRoleSection))
+        }, SubagentRoleSection)
+
+        registerSettingsIcon(ctx, 'dsh-plus-features', DshPlusIcon)
+        registerSettingsIcon(ctx, 'dsh-plus-remote', RemoteAccessIcon)
+        registerSettingsIcon(ctx, 'dsh-plus-global-behaviour', GlobalBehaviourIcon)
+        registerSettingsIcon(ctx, 'dsh-plus-skills', SkillCatalogIcon)
+        registerSettingsIcon(ctx, 'dsh-plus-subagent-roles', SubagentRolesIcon)
 
         if ('dshDesktop' in globalThis) {
           ctx.inject(['remote:remoteConnection'], scope => {
@@ -1276,13 +1497,13 @@ window.__ModuleLoader__.load({
                 failure === null ? null : h(ErrorNotice, { message: failure.message }))
             }
 
-            scope.slots.inject('settings.section', () => scope.slots.register({
+            registerFeatureSection(scope, 'remoteAccess', {
               name: 'settings.section',
               id: 'dsh-plus-remote',
               order: 25,
               label: () => t('sections.remoteAccess'),
               locale: NS,
-            }, RemoteAccessSection))
+            }, RemoteAccessSection)
           })
         }
 
@@ -1292,6 +1513,14 @@ window.__ModuleLoader__.load({
           if (state !== null && state.busy) return
           deleteDialog.set(null)
         }
+        ctx.effect(() => {
+          const unsubscribe = featuresStore.subscribe(() => {
+            if (featureOn('sessionDelete')) return
+            const state = deleteDialog.get()
+            if (state !== null && !state.busy) deleteDialog.set(null)
+          })
+          return unsubscribe
+        }, 'dsh-plus: delete dialog feature gate')
 
         const refreshAfterDelete = async state => {
           try {
@@ -1436,17 +1665,20 @@ window.__ModuleLoader__.load({
           target: 'session',
           order: 700,
           observe: () => [ctx.locale],
-          resolve: target => [{
-            id: 'delete',
-            label: t('menu.deleteSession'),
-            icon: { key: 'workspace.delete' },
-            separatorBefore: true,
-            afterContent: true,
-            danger: true,
-            run: () => {
-              deleteDialog.set({ target, phase: 'confirm', busy: false, error: null })
-            },
-          }],
+          resolve: target => {
+            if (!featureOn('sessionDelete')) return []
+            return [{
+              id: 'delete',
+              label: t('menu.deleteSession'),
+              icon: { key: 'workspace.delete' },
+              separatorBefore: true,
+              afterContent: true,
+              danger: true,
+              run: () => {
+                deleteDialog.set({ target, phase: 'confirm', busy: false, error: null })
+              },
+            }]
+          },
         }), 'dsh-plus: delete session menu')
 
         ctx.slots.inject('shell.overlay', () => ctx.slots.register({

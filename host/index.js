@@ -1,11 +1,15 @@
 import z from '@deepseek-ai/schemastery'
 import { createApiHandler } from './api.js'
+import { FEATURE_DEFAULTS, featureEnabled } from './features.js'
 import { createRemoteAccess } from './remote.js'
 import { registerRoleTool } from './roles.js'
 
 export const inject = ['webServer', 'connection', 'connection:authentication']
 export const Config = z.object({
   roles: z.array(z.any()).default([]).volatile(),
+  features: z.object(Object.fromEntries(
+    Object.entries(FEATURE_DEFAULTS).map(([key, value]) => [key, z.boolean().default(value)]),
+  )).default({}).volatile(),
 })
 
 /**
@@ -15,9 +19,29 @@ export const Config = z.object({
  */
 export function apply(ctx, config) {
   const saved = config ?? {}
-  const remoteAccess = createRemoteAccess(ctx)
+  const remoteAccess = createRemoteAccess(ctx, () => featureEnabled(saved, 'remoteAccess'))
   const roleTools = registerRoleTool(ctx, saved)
-  const handler = createApiHandler(ctx, saved, remoteAccess, () => roleTools.refresh())
+  let roleToolEnabled = featureEnabled(saved, 'subagentRoles')
+  ctx.effect(() => ctx.on('loader/volatile-update', paths => {
+    const featuresChanged = paths.some(path => path[0] === 'features')
+    const rolesChanged = paths.some(path => path[0] === 'roles')
+    if (!featuresChanged && !rolesChanged) return
+    const nextRoleToolEnabled = featureEnabled(saved, 'subagentRoles')
+    if (rolesChanged || nextRoleToolEnabled !== roleToolEnabled) {
+      roleToolEnabled = nextRoleToolEnabled
+      try {
+        roleTools.refresh()
+      } catch (error) {
+        ctx.logger?.warn?.('dsh-plus: role tool refresh failed', error)
+      }
+    }
+    if (featuresChanged && !featureEnabled(saved, 'remoteAccess')) {
+      void remoteAccess.stop().catch(error => {
+        ctx.logger?.warn?.('dsh-plus: stopping remote access after disabling failed', error)
+      })
+    }
+  }), 'dsh-plus: feature reconciliation')
+  const handler = createApiHandler(ctx, saved, remoteAccess)
   ctx.effect(() => ctx.webServer.register({
     kind: 'prefix',
     path: '/dsh-plus/api',

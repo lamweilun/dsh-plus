@@ -1,3 +1,5 @@
+import { featureEnabled } from './features.js'
+
 const ROLE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/
 const ROLE_NAME_MAX = 80
 const ROLE_DESCRIPTION_MAX = 2000
@@ -327,6 +329,7 @@ export function registerRoleTool(ctx, config) {
         disposeTool()
         disposeTool = undefined
       }
+      if (!featureEnabled(config, 'subagentRoles')) return
       const roles = enabledRoles(config)
       if (roles.length === 0) return
       const choices = roles.map(role => role.id)
@@ -376,6 +379,7 @@ export function registerRoleTool(ctx, config) {
           text: 'Use `subagent_role` for a configured role. The role fixes its agent preset, provider, model, and reasoning effort. Choose a role id from the enabled roles listed in the tool description.',
         },
         async execute(args, exec) {
+          if (!featureEnabled(config, 'subagentRoles')) throw new Error('The subagent roles feature is disabled.')
           if (!objectValue(args)) throw new Error('subagent_role expects an object with role and task.')
           for (const key of Object.keys(args)) {
             if (key !== 'role' && key !== 'task' && key !== 'name') {
@@ -430,6 +434,7 @@ export function registerRoleTool(ctx, config) {
             throw new Error(`The configured role model is unavailable: ${errorMessage(error)}`)
           }
           exec.signal.throwIfAborted()
+          if (!featureEnabled(config, 'subagentRoles')) throw new Error('The subagent roles feature is disabled.')
           const maxDepth = scope.subagents.resolveMaxDepth()
           const started = await scope.subagents.startActivation({
             provider: 'spawn',

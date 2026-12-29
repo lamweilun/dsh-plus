@@ -1,4 +1,5 @@
 import { FilesError, MAX_INSTRUCTION_BYTES, SHIPPED_PROMPT_BUDGET_BYTES, listSkills, readInstructions, writeInstructions } from './files.js'
+import { FEATURE_LABELS, FeaturesError, featureEnabled, saveFeatures } from './features.js'
 import { RemoteAccessError } from './remote.js'
 import { RolesError, roleEditor, saveRoles } from './roles.js'
 
@@ -8,6 +9,7 @@ const INSTRUCTIONS_BODY_LIMIT = 8 * 1024 * 1024
 const ROLE_BODY_LIMIT = 256 * 1024
 const REMOTE_BODY_LIMIT = 4096
 const QR_BODY_LIMIT = 16 * 1024
+const FEATURE_BODY_LIMIT = 4096
 
 class RouteError extends Error {
   constructor(code, message, status = 400) {
@@ -34,6 +36,12 @@ function sendFailure(res, status, code, message) {
 function methodNotAllowed(res, allow) {
   res.setHeader('allow', allow)
   sendFailure(res, 405, 'method-not-allowed', `Use ${allow}.`)
+}
+
+function featureDisabled(res, config, key) {
+  if (featureEnabled(config, key)) return false
+  sendFailure(res, 403, 'feature-disabled', `The ${FEATURE_LABELS[key]} feature is disabled.`)
+  return true
 }
 
 function isJson(req) {
@@ -156,7 +164,7 @@ async function releaseLiveSessionAgent(ctx, sessionId) {
  * @param config - Saved plugin configuration.
  * @returns The web handler.
  */
-export function createApiHandler(ctx, config, remoteAccess, rolesChanged) {
+export function createApiHandler(ctx, config, remoteAccess) {
   return async function handler(req, res, peer) {
     if (peer?.principal?.kind !== 'owner') {
       sendFailure(res, 403, 'forbidden', 'Owner access is required.')
@@ -169,7 +177,18 @@ export function createApiHandler(ctx, config, remoteAccess, rolesChanged) {
       return
     }
     try {
+      if (pathname === `${PREFIX}/features`) {
+        if (req.method === 'POST') {
+          if (!isJson(req)) return sendFailure(res, 415, 'request/content-type', 'Use application/json.')
+          const body = await readJson(req, FEATURE_BODY_LIMIT)
+          const features = await saveFeatures(ctx, config, body)
+          sendJson(res, 200, { features })
+          return
+        }
+        return methodNotAllowed(res, 'POST')
+      }
       if (pathname === `${PREFIX}/session/delete`) {
+        if (featureDisabled(res, config, 'sessionDelete')) return
         if (req.method !== 'POST') return methodNotAllowed(res, 'POST')
         if (!isJson(req)) return sendFailure(res, 415, 'request/content-type', 'Use application/json.')
         const body = await readJson(req, DELETE_BODY_LIMIT)
@@ -199,6 +218,7 @@ export function createApiHandler(ctx, config, remoteAccess, rolesChanged) {
         return
       }
       if (pathname === `${PREFIX}/instructions`) {
+        if (featureDisabled(res, config, 'globalBehaviour')) return
         if (req.method === 'GET') {
           const state = await readInstructions()
           sendJson(res, 200, {
@@ -220,11 +240,13 @@ export function createApiHandler(ctx, config, remoteAccess, rolesChanged) {
         return methodNotAllowed(res, 'GET, POST')
       }
       if (pathname === `${PREFIX}/skills`) {
+        if (featureDisabled(res, config, 'skillCatalog')) return
         if (req.method !== 'GET') return methodNotAllowed(res, 'GET')
         sendJson(res, 200, await listSkills())
         return
       }
       if (pathname === `${PREFIX}/subagent-roles`) {
+        if (featureDisabled(res, config, 'subagentRoles')) return
         if (req.method === 'GET') {
           sendJson(res, 200, await roleEditor(ctx, config, url.searchParams))
           return
@@ -233,23 +255,20 @@ export function createApiHandler(ctx, config, remoteAccess, rolesChanged) {
           if (!isJson(req)) return sendFailure(res, 415, 'request/content-type', 'Use application/json.')
           const body = await readJson(req, ROLE_BODY_LIMIT)
           const result = await saveRoles(ctx, config, body)
-          try {
-            rolesChanged?.()
-          } catch (error) {
-            ctx.logger?.warn?.('dsh-plus: role tool refresh failed', error)
-          }
           sendJson(res, 200, result)
           return
         }
         return methodNotAllowed(res, 'GET, POST')
       }
       if (pathname === `${PREFIX}/remote/status`) {
+        if (featureDisabled(res, config, 'remoteAccess')) return
         if (req.method !== 'GET') return methodNotAllowed(res, 'GET')
         if (remoteAccess === undefined) return sendFailure(res, 503, 'remote/unavailable', 'Remote access is unavailable.')
         sendJson(res, 200, remoteAccess.status())
         return
       }
       if (pathname === `${PREFIX}/remote/start`) {
+        if (featureDisabled(res, config, 'remoteAccess')) return
         if (req.method !== 'POST') return methodNotAllowed(res, 'POST')
         if (remoteAccess === undefined) return sendFailure(res, 503, 'remote/unavailable', 'Remote access is unavailable.')
         if (!isJson(req)) return sendFailure(res, 415, 'request/content-type', 'Use application/json.')
@@ -258,6 +277,7 @@ export function createApiHandler(ctx, config, remoteAccess, rolesChanged) {
         return
       }
       if (pathname === `${PREFIX}/remote/stop`) {
+        if (featureDisabled(res, config, 'remoteAccess')) return
         if (req.method !== 'POST') return methodNotAllowed(res, 'POST')
         if (!isJson(req)) return sendFailure(res, 415, 'request/content-type', 'Use application/json.')
         if (remoteAccess === undefined) return sendFailure(res, 503, 'remote/unavailable', 'Remote access is unavailable.')
@@ -267,6 +287,7 @@ export function createApiHandler(ctx, config, remoteAccess, rolesChanged) {
         return
       }
       if (pathname === `${PREFIX}/remote/qr`) {
+        if (featureDisabled(res, config, 'remoteAccess')) return
         if (req.method !== 'POST') return methodNotAllowed(res, 'POST')
         if (remoteAccess === undefined) return sendFailure(res, 503, 'remote/unavailable', 'Remote access is unavailable.')
         if (!isJson(req)) return sendFailure(res, 415, 'request/content-type', 'Use application/json.')
@@ -276,7 +297,7 @@ export function createApiHandler(ctx, config, remoteAccess, rolesChanged) {
       }
       return sendFailure(res, 404, 'not-found', 'Unknown dsh-plus route.')
     } catch (error) {
-      if (error instanceof FilesError || error instanceof RouteError || error instanceof RolesError || error instanceof RemoteAccessError) {
+      if (error instanceof FilesError || error instanceof RouteError || error instanceof RolesError || error instanceof RemoteAccessError || error instanceof FeaturesError) {
         sendFailure(res, error.status, error.code, error.message)
         return
       }
