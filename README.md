@@ -8,7 +8,7 @@ Remote access is off by default.
 
 ## Features
 
-- **Remote access**: In **Settings → Remote access**, start a listener on one LAN or Tailscale address. Browser access uses DSH's existing Remote connection sign-in. The page can copy the access address, copy the login link, and show a one-use QR code. Tailscale is recommended. Plain LAN HTTP is unencrypted. One address is active at a time; switching addresses requires turning Remote access off and signing in again.
+- **Remote access**: In **Settings → Remote access**, start a listener on one LAN or Tailscale address, optionally on a chosen port (blank uses an automatic port). Browser access uses DSH's existing Remote connection sign-in. The page can copy the access address, copy the login link, show a one-use QR code, and approve or deny pending pairing requests while the listener is on. Tailscale is recommended. Plain LAN HTTP is unencrypted. One address and port are active at a time; switching addresses or the port requires turning Remote access off and signing in again.
 - **Session delete**: In a session's context menu, choose **Delete session…**. It closes the session if it is open, stops running work, and deletes the session with its subagent sessions and linked side conversations. Ordinary forks remain. Deletion cannot be undone.
 - **Global behaviour**: In **Settings → Global behaviour**, read and edit `$DSH_HOME/AGENTS.md` (default `~/.dsh/AGENTS.md`). Saving checks the loaded digest, refuses a symbolic link, allows at most 1 MiB, and warns when the file exceeds DSH's 65,536-byte prompt budget. Only Standard, PTC, and Creator presets load this file; Chat and Minimal do not.
 - **Skill catalog**: In **Settings → Skill catalog**, list, create, edit, and delete skills directly in `$DSH_HOME/skills` (default `~/.dsh/skills`). Other skill roots are not shown. Create makes a folder-form skill (`<name>/SKILL.md`); existing file-form skills (`<name>.md`) can be edited too. The list skips symbolic links and files over 256 KiB, and a skill file may be at most 256 KiB. Saving and deleting check the loaded digest, refuse symbolic links, and validate frontmatter; deleting re-checks the digest before removing the file and works even when the frontmatter is invalid. Deleting removes the skill file and removes its folder only when it is empty. Renaming through the editor is not supported.
@@ -69,7 +69,7 @@ Memory vault contents are stored locally in plain text. Sessions can receive the
 - Chat and Minimal do not receive automatic memory context, and their sessions do not expose the memory tools. Automatic memory also requires a preset that allows runtime context.
 - Memory search is lexical, not semantic. The vault does not copy full transcripts when a session is deleted.
 - A memory note is at most 16 KiB. The main SQLite database is limited to 1 GiB; temporary SQLite files can add space while a write is in progress.
-- Remote access is plain HTTP in this version. Pairing requests and device sign-out remain on DSH's Remote connection page in a remote browser.
+- Remote access is plain HTTP in this version. Device sign-out remains on DSH's Remote connection page in a remote browser.
 - Session deletion cannot be undone. Forks of the deleted session are not deleted.
 - The Remote access page is available only in the Desktop app.
 

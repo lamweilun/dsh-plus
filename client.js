@@ -203,8 +203,27 @@ window.__ModuleLoader__.load({
         statusUntrusted: 'DSH does not trust this advertised address, so QR login is disabled.',
         statusUnreachable: 'DSH sees this advertised address as unreachable, so QR login is disabled.',
         stopNote: 'Turning this off closes the listener. DSH browser cookies already issued are not revoked; sign out devices from Settings → Remote connection in a remote browser.',
-        manage: 'Pairing requests and device sign-out are available from Settings → Remote connection in a remote browser.',
-        addressChangeNote: 'One address is active at a time. To switch between LAN and Tailscale, turn remote access off and enable it again; the new address needs a new sign-in.',
+        manage: 'Device sign-out is available from Settings → Remote connection in a remote browser.',
+        pairingTitle: 'Pairing requests',
+        pairingDescription: 'Open this app on the other device and request pairing. Compare the codes before approving.',
+        pairingPermission: 'Approval gives that browser full access to this app, including approving other devices.',
+        pairingCode: 'Pairing code',
+        pairingSourceIp: 'Source IP',
+        pairingSourceIpUnknown: 'Unknown',
+        pairingApprove: 'Approve',
+        pairingDeny: 'Deny',
+        pairingEmpty: 'No pairing requests.',
+        pairingLoading: 'Loading pairing requests…',
+        pairingReadFailed: 'Could not load pairing requests.',
+        pairingApproved: 'Request approved.',
+        pairingDenied: 'Request denied.',
+        pairingUnavailable: 'This request is no longer awaiting approval.',
+        pairingFailed: 'Could not confirm your decision. Try again.',
+        port: 'Port',
+        portPlaceholder: 'Automatic',
+        portHint: 'Leave blank for an automatic port. The port can be changed only while remote access is off.',
+        portInvalid: 'The port must be a whole number from 1 to 65535.',
+        addressChangeNote: 'One address and port are active at a time. To switch between LAN and Tailscale or change the port, turn remote access off and enable it again; the new address needs a new sign-in.',
         checkAgain: 'Check again',
       },
       menu: {
@@ -2137,12 +2156,17 @@ window.__ModuleLoader__.load({
 
             function RemoteAccessSection({ t: sectionT }) {
               const [selected, setSelected] = useState('')
+              const [port, setPort] = useState('')
               const [lanConfirm, setLanConfirm] = useState(false)
               const [busy, setBusy] = useState(null)
               const [failure, setFailure] = useState(null)
               const [qr, setQr] = useState(emptyQr)
               const [qrBusy, setQrBusy] = useState(false)
               const [copyNote, setCopyNote] = useState(null)
+              const [pairing, setPairing] = useState({ phase: 'idle', requests: [], error: null })
+              const [pairingBusy, setPairingBusy] = useState(false)
+              const [pairingNotice, setPairingNotice] = useState(null)
+              const decidedPairingIds = useRef(new Set())
 
               const load = useCallback(async () => {
                 const host = await api('/remote/status')
@@ -2189,6 +2213,43 @@ window.__ModuleLoader__.load({
                 const timer = window.setTimeout(() => { setCopyNote(null) }, 3000)
                 return () => { window.clearTimeout(timer) }
               }, [copyNote])
+
+              useEffect(() => {
+                if (host?.enabled !== true) {
+                  decidedPairingIds.current.clear()
+                  setPairing({ phase: 'idle', requests: [], error: null })
+                  setPairingNotice(null)
+                  return undefined
+                }
+                let cancelled = false
+                let timer
+                let controller
+                const poll = async () => {
+                  controller = new AbortController()
+                  let result
+                  try {
+                    result = await remote.pairingRequests(controller.signal)
+                  } catch (error) {
+                    result = { ok: false, error: { message: error?.message ?? '' } }
+                  }
+                  if (cancelled) return
+                  if (!result?.ok) {
+                    setPairing({ phase: 'error', requests: [], error: result?.error?.message ?? '' })
+                    timer = window.setTimeout(poll, 3000)
+                    return
+                  }
+                  const requests = result.value.requests.filter(request => !decidedPairingIds.current.has(request.id))
+                  setPairing({ phase: 'ready', requests, error: null })
+                  timer = window.setTimeout(poll, Math.max(500, result.value.pollIntervalMs))
+                }
+                setPairing({ phase: 'loading', requests: [], error: null })
+                void poll()
+                return () => {
+                  cancelled = true
+                  controller?.abort()
+                  window.clearTimeout(timer)
+                }
+              }, [host?.enabled])
 
               useEffect(() => {
                 if (qr.phase !== 'pending') return undefined
@@ -2252,6 +2313,15 @@ window.__ModuleLoader__.load({
 
               const start = async () => {
                 if (busy !== null || selectedInfo === undefined) return
+                const trimmedPort = port.trim()
+                let portValue = null
+                if (trimmedPort !== '') {
+                  if (!/^\d+$/.test(trimmedPort) || Number(trimmedPort) < 1 || Number(trimmedPort) > 65535) {
+                    setFailure(new Error(sectionT('remote.portInvalid')))
+                    return
+                  }
+                  portValue = Number(trimmedPort)
+                }
                 setBusy('start')
                 setFailure(null)
                 setCopyNote(null)
@@ -2260,6 +2330,7 @@ window.__ModuleLoader__.load({
                     method: 'POST',
                     body: {
                       address: selectedInfo.address,
+                      ...(portValue === null ? {} : { port: portValue }),
                       ...(selectedInfo.kind === 'lan' ? { confirmLanHttp: lanConfirm } : {}),
                     },
                   })
@@ -2309,6 +2380,30 @@ window.__ModuleLoader__.load({
                   setCopyNote(sectionT(copied ? 'remote.copiedLogin' : 'remote.copyFailed'))
                 } catch (error) {
                   setFailure(error)
+                }
+              }
+
+              const decidePairing = async (id, decision) => {
+                if (pairingBusy) return
+                setPairingBusy(true)
+                setPairingNotice(null)
+                try {
+                  const result = await remote.decidePairing(id, decision, new AbortController().signal)
+                  if (!result?.ok) throw new Error(result?.error?.message ?? sectionT('remote.pairingFailed'))
+                  decidedPairingIds.current.add(id)
+                  setPairing(current => ({ ...current, requests: current.requests.filter(request => request.id !== id) }))
+                  const outcome = result.value
+                  const accepted = outcome === 'approved' || outcome === 'denied'
+                  setPairingNotice({
+                    kind: accepted ? 'success' : 'error',
+                    message: sectionT(outcome === 'approved'
+                      ? 'remote.pairingApproved'
+                      : outcome === 'denied' ? 'remote.pairingDenied' : 'remote.pairingUnavailable'),
+                  })
+                } catch (error) {
+                  setPairingNotice({ kind: 'error', message: error?.message ?? sectionT('remote.pairingFailed') })
+                } finally {
+                  setPairingBusy(false)
                 }
               }
 
@@ -2450,6 +2545,45 @@ window.__ModuleLoader__.load({
                         }, sectionT('remote.qrCancel'))))))
               }
 
+              const formatPairingCode = code => code.length > 4 ? `${code.slice(0, 4)} ${code.slice(4)}` : code
+
+              const pairingPanel = () => h('div', { className: 'dsh-plus-card' },
+                h('h3', { className: 'dsh-plus-item-name' }, sectionT('remote.pairingTitle')),
+                h('p', { className: 'dsh-plus-text' }, sectionT('remote.pairingDescription')),
+                pairing.requests.length === 0
+                  ? null
+                  : h('p', { className: 'dsh-plus-text' }, sectionT('remote.pairingPermission')),
+                pairing.phase === 'loading'
+                  ? h('p', { className: 'dsh-plus-text' }, sectionT('remote.pairingLoading'))
+                  : pairing.phase === 'error'
+                    ? h(ErrorNotice, { message: pairing.error?.length > 0 ? pairing.error : sectionT('remote.pairingReadFailed') })
+                    : pairing.requests.length === 0
+                      ? h('p', { className: 'dsh-plus-empty' }, sectionT('remote.pairingEmpty'))
+                      : pairing.requests.map(request => h('div', { key: request.id, className: 'dsh-plus-item' },
+                        h('div', { className: 'dsh-plus-meta' },
+                          h('span', { className: 'dsh-plus-label' }, sectionT('remote.pairingCode')),
+                          h('code', { className: 'dsh-plus-url' }, formatPairingCode(request.code))),
+                        h('p', { className: 'dsh-plus-text' }, `${sectionT('remote.pairingSourceIp')}: ${request.sourceIp ?? sectionT('remote.pairingSourceIpUnknown')}`),
+                        h('div', { className: 'dsh-plus-actions' },
+                          h('button', {
+                            type: 'button',
+                            className: 'dsh-plus-button dsh-plus-button--primary',
+                            disabled: pairingBusy,
+                            onClick: () => { void decidePairing(request.id, 'allow') },
+                          }, sectionT('remote.pairingApprove')),
+                          h('button', {
+                            type: 'button',
+                            className: 'dsh-plus-button',
+                            disabled: pairingBusy,
+                            onClick: () => { void decidePairing(request.id, 'deny') },
+                          }, sectionT('remote.pairingDeny'))))),
+                pairingNotice === null
+                  ? null
+                  : h('p', {
+                    className: pairingNotice.kind === 'error' ? 'dsh-plus-error' : 'dsh-plus-success',
+                    role: pairingNotice.kind === 'error' ? 'alert' : 'status',
+                  }, pairingNotice.message))
+
               if (state.phase === 'error' && state.data === null) {
                 return h('div', { className: 'dsh-plus-section' },
                   h(Styles),
@@ -2487,6 +2621,9 @@ window.__ModuleLoader__.load({
                       h('span', { className: 'dsh-plus-label' }, sectionT('remote.current')),
                       h('span', { className: 'dsh-plus-text' }, addressLabel(host.address ?? { kind: 'lan', address: '', interface: '' }))),
                     h('div', { className: 'dsh-plus-meta' },
+                      h('span', { className: 'dsh-plus-label' }, sectionT('remote.port')),
+                      h('span', { className: 'dsh-plus-text' }, String(host.port ?? ''))),
+                    h('div', { className: 'dsh-plus-meta' },
                       h('span', { className: 'dsh-plus-label' }, sectionT('remote.accessUrl')),
                       h('span', { className: 'dsh-plus-url' }, host.url ?? '')),
                     h('div', { className: 'dsh-plus-actions' },
@@ -2509,6 +2646,7 @@ window.__ModuleLoader__.load({
                     deployment === null || deployment.availability !== 'available'
                       ? null
                       : qrPanel(),
+                    pairingPanel(),
                     h('div', { className: 'dsh-plus-actions' },
                       h('button', {
                         type: 'button',
@@ -2543,6 +2681,20 @@ window.__ModuleLoader__.load({
                               entry.kind === 'tailscale' ? ` · ${sectionT('remote.recommended')}` : ''),
                             h('span', { className: 'dsh-plus-text' }, entry.address),
                             h('span', { className: 'dsh-plus-label' }, `${entry.family} · ${entry.interface}`))))),
+                    h('label', { className: 'dsh-plus-field' },
+                      h('span', { className: 'dsh-plus-label' }, sectionT('remote.port')),
+                      h('input', {
+                        type: 'number',
+                        min: 1,
+                        max: 65535,
+                        step: 1,
+                        className: 'dsh-plus-select',
+                        value: port,
+                        disabled: busy !== null,
+                        placeholder: sectionT('remote.portPlaceholder'),
+                        onChange: event => { setPort(event.target.value) },
+                      }),
+                      h('span', { className: 'dsh-plus-label' }, sectionT('remote.portHint'))),
                     selectedInfo !== undefined && selectedInfo.kind === 'lan'
                       ? h('label', { className: 'dsh-plus-check' },
                         h('input', {

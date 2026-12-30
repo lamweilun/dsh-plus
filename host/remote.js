@@ -75,6 +75,15 @@ function normalizeFamily(family) {
   return undefined
 }
 
+function parsePort(value) {
+  if (value === undefined || value === null || value === '') return 0
+  const port = typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value.trim()) : value
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new RemoteAccessError('remote/invalid-port', 'The port must be a whole number from 1 to 65535, or blank for an automatic port.', 400)
+  }
+  return port
+}
+
 /**
  * List selectable LAN and Tailscale addresses.
  * @returns Address rows, Tailscale first, then IPv4 before IPv6.
@@ -182,6 +191,7 @@ class RemoteAccess {
     this.server = undefined
     this.active = false
     this.current = undefined
+    this.port = undefined
     this.authority = undefined
     this.origin = undefined
     this.upstream = undefined
@@ -206,6 +216,7 @@ class RemoteAccess {
     return {
       enabled: this.active,
       address: this.current ?? null,
+      port: this.port ?? null,
       url: this.origin ?? null,
       addresses: listRemoteAddresses(),
     }
@@ -268,7 +279,7 @@ class RemoteAccess {
     return headers
   }
 
-  async listen(server, address) {
+  async listen(server, address, port) {
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         server.off('listening', onListening)
@@ -287,7 +298,7 @@ class RemoteAccess {
       }
       server.once('listening', onListening)
       server.once('error', onError)
-      server.listen({ host: address, port: 0, exclusive: true })
+      server.listen({ host: address, port, exclusive: true })
     })
   }
 
@@ -540,9 +551,10 @@ class RemoteAccess {
       throw new RemoteAccessError('remote/feature-disabled', 'The remote access feature is disabled.', 409)
     }
     if (!objectValue(body)) throw new RemoteAccessError('remote/invalid', 'A JSON object is required.')
+    const requestedPort = parsePort(body.port)
     if (this.active) {
-      if (this.current?.address === body.address) return this.status()
-      throw new RemoteAccessError('remote/address-change', 'Stop remote access before selecting another address.', 409)
+      if (this.current?.address === body.address && (requestedPort === 0 || requestedPort === this.port)) return this.status()
+      throw new RemoteAccessError('remote/address-change', 'Stop remote access before selecting another address or port.', 409)
     }
     if (typeof body.address !== 'string' || body.address.length === 0) {
       throw new RemoteAccessError('remote/invalid', 'An address is required.')
@@ -571,12 +583,13 @@ class RemoteAccess {
     let server
     try {
       server = this.createServer()
-      await this.listen(server, address.address)
+      await this.listen(server, address.address, requestedPort)
       const info = server.address()
       if (info === null || typeof info === 'string') throw new RemoteAccessError('remote/unavailable', 'The remote listener did not bind.', 500)
       const authority = `${splitAddress(address.address)}:${info.port}`
       const origin = `http://${authority}/`
       this.current = address
+      this.port = info.port
       this.upstream = upstream
       this.authority = authority
       this.origin = origin
@@ -592,6 +605,7 @@ class RemoteAccess {
         this.advertisedOverride = advertised
       } catch {
         this.server = undefined
+        this.port = undefined
         this.authority = undefined
         this.origin = undefined
         throw new RemoteAccessError('remote/unavailable', 'The Host cannot advertise the remote address in this DSH version.', 503)
@@ -613,6 +627,7 @@ class RemoteAccess {
       if (this.originalAdvertisedUrl !== undefined) this.restoreAdvertised()
       this.server = undefined
       this.current = undefined
+      this.port = undefined
       this.authority = undefined
       this.origin = undefined
       this.upstream = undefined
@@ -624,6 +639,12 @@ class RemoteAccess {
         })
       }
       if (error instanceof RemoteAccessError) throw error
+      if (error?.code === 'EADDRINUSE') {
+        throw new RemoteAccessError('remote/port-in-use', 'That port is already in use on the selected address.', 409)
+      }
+      if (error?.code === 'EACCES') {
+        throw new RemoteAccessError('remote/port-forbidden', 'That port cannot be bound. Choose a port from 1024 to 65535.', 400)
+      }
       throw new RemoteAccessError('remote/listen-failed', 'The remote listener could not bind to the selected address.', 500)
     }
   }
@@ -634,6 +655,7 @@ class RemoteAccess {
     this.restoreAdvertised()
     this.server = undefined
     this.current = undefined
+    this.port = undefined
     this.authority = undefined
     this.origin = undefined
     if (server !== undefined) {
