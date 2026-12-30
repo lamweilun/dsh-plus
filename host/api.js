@@ -11,6 +11,7 @@ import {
   writeInstructions,
 } from './files.js'
 import { FEATURE_LABELS, FeaturesError, featureEnabled, saveFeatures } from './features.js'
+import { MemoryVaultError } from './memory.js'
 import { RemoteAccessError } from './remote.js'
 import { RolesError, roleEditor, saveRoles } from './roles.js'
 
@@ -21,6 +22,7 @@ const ROLE_BODY_LIMIT = 256 * 1024
 const REMOTE_BODY_LIMIT = 4096
 const QR_BODY_LIMIT = 16 * 1024
 const FEATURE_BODY_LIMIT = 4096
+const MEMORY_BODY_LIMIT = 4096
 const SKILL_BODY_LIMIT = 2 * 1024 * 1024
 const SKILL_DELETE_BODY_LIMIT = 4096
 
@@ -177,7 +179,7 @@ async function releaseLiveSessionAgent(ctx, sessionId) {
  * @param config - Saved plugin configuration.
  * @returns The web handler.
  */
-export function createApiHandler(ctx, config, remoteAccess) {
+export function createApiHandler(ctx, config, remoteAccess, memoryVault) {
   return async function handler(req, res, peer) {
     if (peer?.principal?.kind !== 'owner') {
       sendFailure(res, 403, 'forbidden', 'Owner access is required.')
@@ -305,6 +307,23 @@ export function createApiHandler(ctx, config, remoteAccess) {
         }
         return methodNotAllowed(res, 'GET, POST')
       }
+      if (pathname === `${PREFIX}/memory`) {
+        if (featureDisabled(res, config, 'memoryVault')) return
+        if (req.method !== 'GET') return methodNotAllowed(res, 'GET')
+        if (memoryVault === undefined) return sendFailure(res, 503, 'memory/unavailable', 'The memory vault is unavailable.')
+        sendJson(res, 200, memoryVault.state())
+        return
+      }
+      if (pathname === `${PREFIX}/memory/clear`) {
+        if (featureDisabled(res, config, 'memoryVault')) return
+        if (req.method !== 'POST') return methodNotAllowed(res, 'POST')
+        if (memoryVault === undefined) return sendFailure(res, 503, 'memory/unavailable', 'The memory vault is unavailable.')
+        if (!isJson(req)) return sendFailure(res, 415, 'request/content-type', 'Use application/json.')
+        const body = await readJson(req, MEMORY_BODY_LIMIT)
+        if (body.confirm !== true) return sendFailure(res, 400, 'memory/invalid', 'confirm must be true.')
+        sendJson(res, 200, memoryVault.clear())
+        return
+      }
       if (pathname === `${PREFIX}/remote/status`) {
         if (featureDisabled(res, config, 'remoteAccess')) return
         if (req.method !== 'GET') return methodNotAllowed(res, 'GET')
@@ -342,7 +361,7 @@ export function createApiHandler(ctx, config, remoteAccess) {
       }
       return sendFailure(res, 404, 'not-found', 'Unknown dsh-plus route.')
     } catch (error) {
-      if (error instanceof FilesError || error instanceof RouteError || error instanceof RolesError || error instanceof RemoteAccessError || error instanceof FeaturesError) {
+      if (error instanceof FilesError || error instanceof RouteError || error instanceof RolesError || error instanceof RemoteAccessError || error instanceof FeaturesError || error instanceof MemoryVaultError) {
         sendFailure(res, error.status, error.code, error.message)
         return
       }

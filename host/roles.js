@@ -424,7 +424,7 @@ function roleIdFromLabel(label) {
   return match === null ? undefined : match[1]
 }
 
-function currentPreset(scope, agent) {
+export function currentPreset(scope, agent) {
   const registry = scope.get('agentPresets')
   if (registry === undefined) return undefined
   return registry.composedPreset(agent.ctx) ?? registry.presetForSession(agent.session) ?? undefined

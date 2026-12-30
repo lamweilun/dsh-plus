@@ -5,6 +5,7 @@ export const FEATURE_DEFAULTS = Object.freeze({
   skillCatalog: true,
   subagentRoles: true,
   richDiagrams: true,
+  memoryVault: true,
 })
 
 export const FEATURE_LABELS = Object.freeze({
@@ -14,6 +15,7 @@ export const FEATURE_LABELS = Object.freeze({
   skillCatalog: 'skill catalog',
   subagentRoles: 'subagent roles',
   richDiagrams: 'rich diagrams',
+  memoryVault: 'memory vault',
 })
 
 const FEATURE_KEYS = Object.keys(FEATURE_DEFAULTS)

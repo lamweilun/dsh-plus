@@ -1,6 +1,6 @@
 # DSH Plus
 
-DSH Plus adds owner-only tools to DeepSeek Harness (DSH) Desktop. It is an independent local bundle with six features: Remote access, Session delete, Global behaviour, Skill catalog, Subagent roles, and Rich diagrams. All features are on by default and can be switched off in **Settings → DSH Plus**.
+DSH Plus adds owner-only tools to DeepSeek Harness (DSH) Desktop. It is an independent local bundle with seven features: Remote access, Session delete, Global behaviour, Skill catalog, Subagent roles, Rich diagrams, and Memory vault. All features are on by default and can be switched off in **Settings → DSH Plus**.
 
 Remote access is off by default.
 
@@ -12,10 +12,13 @@ Remote access is off by default.
 - **Skill catalog**: In **Settings → Skill catalog**, list, create, edit, and delete skills directly in `$DSH_HOME/skills` (default `~/.dsh/skills`). Other skill roots are not shown. Create makes a folder-form skill (`<name>/SKILL.md`); existing file-form skills (`<name>.md`) can be edited too. The list skips symbolic links and files over 256 KiB, and a skill file may be at most 256 KiB. Saving and deleting check the loaded digest, refuse symbolic links, and validate frontmatter; deleting re-checks the digest before removing the file and works even when the frontmatter is invalid. Deleting removes the skill file and removes its folder only when it is empty. Renaming through the editor is not supported.
 - **Subagent roles**: In **Settings → Subagent roles**, define named subagents with a DSH agent preset, LLM provider, model, reasoning effort, and the tools the role may use. The assistant picks an enabled role through the `subagent_role` tool; the role fixes the provider, model, and effort, and its children cannot use the denied tools. The tool description lists each role's denied tools. Role changes apply to new children, while running children keep their composition; a resumed role child gets the role's current denied tools, even if the role's agent preset changed after the child was created. A child gets a role's restrictions only when its durable label names that role. Chat and Minimal do not expose the role tool. The generic `subagent` and `subagent_fork` tools remain.
 - **Rich diagrams**: An assistant reply can include a fenced `html-diagram` block. After the reply settles, the block renders as a self-contained static HTML diagram in DSH Desktop and the web GUI; while the reply streams, it stays code. The assistant is told about the format while the feature is on in presets that receive the DSH prompt sections; Chat and Minimal do not. The renderer reparses and sanitizes until the document is stable; scripts, form submission, links, `href`/`xlink:href` references, HTML templates, SVG animation, and external resources are removed. A `height=<pixels>` field in the fence info string sets the frame height (80–1200, default 320). A block that is empty, over 256 KiB, or cannot be rendered stays code.
+- **Memory vault**: A local SQLite notebook shared across sessions. The assistant saves durable notes with `memory_save`; relevant notes and pinned notes are injected automatically into sessions whose preset allows runtime context. The assistant can use `memory_search` and `memory_read` for more. Successful compaction summaries are copied into the vault as read-only checkpoints, so they survive session deletion. **Settings → Memory vault** shows usage, the latest records, and a clear action.
 
 ## Feature switches
 
 **Settings → DSH Plus** lists each feature with an on/off switch. All switches default to on. Turning a feature off hides its own settings page (or menu action), removes its assistant tool or model guidance, and makes its routes refuse requests. Turning it off does not delete its saved data, so turning it back on restores the feature. The DSH Plus page itself always stays visible. Turning Remote access off also stops any running listener.
+
+Turning Memory vault off stops saving, automatic injection, and compaction checkpoint capture. Stored notes and checkpoints remain until the vault is cleared while the feature is on.
 
 Turning Subagent roles off removes the `subagent_role` tool and its settings page. A role child session that already exists, or is resumed afterwards, still keeps its role's denied tools, so turning the feature off cannot widen an existing child's tools.
 
@@ -40,6 +43,7 @@ The new settings sections appear under **Settings**. The delete action appears i
 - **Subagent roles** are stored in the `dsh-plus` plugin configuration of the current profile. Each role record includes `denyTools`, the array of tool names its children may not use. Use **Settings → Subagent roles** to change them.
 - **Feature switches** are stored in the `features` field of the `dsh-plus` plugin configuration of the current profile. Use **Settings → DSH Plus** to change them.
 - **Rich diagrams** stores no diagram data. Its only saved value is the feature switch; the diagram comes from the reply itself.
+- **Memory vault** is stored in `$DSH_HOME/dsh-plus/memory-vault.sqlite3` (default `~/.dsh/dsh-plus/memory-vault.sqlite3`). It contains assistant-written memory notes and read-only compaction checkpoints. The main database is limited to 1 GiB. Use **Settings → Memory vault** to inspect usage and clear it.
 - **Remote access** is off by default. Use **Settings → Remote access** to enable it.
 
 ## Security
@@ -50,6 +54,8 @@ Prefer Tailscale. Plain LAN HTTP is unencrypted. Turning Remote access off close
 
 Skill editing is limited to entries directly under `$DSH_HOME/skills`: a folder whose `SKILL.md` holds the skill, or a top-level `<name>.md` file. Keys must be a single file name: no path separators, control characters, leading or trailing spaces, trailing dots, or `.system`. Writes are atomic, symbolic links are refused, and a stale loaded digest is rejected. Role tool restrictions are deny-only and apply to the role child's tool scope; they are not a security sandbox, because the parent can still spawn a generic subagent with its own tools.
 
+Memory vault contents are stored locally in plain text. Sessions can receive them through automatic injection, even when memory tools are denied, so a role child denied `memory_read` can still receive injected notes; treat role restrictions as tool limits, not a security boundary. Session deletion keeps vault notes and checkpoints. Clear removes the vault, but copies already recorded in session logs, including injected context and tool-call arguments, remain until those sessions are deleted.
+
 ## Limitations
 
 - Only Standard, PTC, and Creator sessions load the DSH-home `AGENTS.md` through their preset. Chat and Minimal do not.
@@ -58,6 +64,9 @@ Skill editing is limited to entries directly under `$DSH_HOME/skills`: a folder 
 - The role tool list comes from the selected preset's scope. Presets that expose only a program entry, such as some PTC setups, may list no tools; you can still type tool names to deny.
 - Rich diagrams render only in the Web GUI Chat flow: answers, reasoning, and compaction summaries. Other clients show the code block. Diagrams are static, with no JavaScript, form submission, links, or external resources, and the frame height is fixed by the `height` field.
 - Chat and Minimal presets use a complete persona prompt and do not receive the Rich diagrams instruction; a fence still renders if the model produces it.
+- Chat and Minimal do not receive automatic memory context, and their sessions do not expose the memory tools. Automatic memory also requires a preset that allows runtime context.
+- Memory search is lexical, not semantic. Checkpoints contain the compaction summary, not the full raw transcript. The vault does not copy full transcripts when a session is deleted.
+- A compaction summary over 64 KiB is truncated when stored as a checkpoint. A memory note is at most 16 KiB. The main SQLite database is limited to 1 GiB; temporary SQLite files can add space while a write is in progress.
 - Remote access is plain HTTP in this version. Pairing requests and device sign-out remain on DSH's Remote connection page in a remote browser.
 - Session deletion cannot be undone. Forks of the deleted session are not deleted.
 - The Remote access page is available only in the Desktop app.
@@ -73,9 +82,11 @@ See [docs/DETAIL.md](docs/DETAIL.md) for the full behavior and limits.
 - `host/files.js`: `AGENTS.md` reads and writes, DSH-home skill discovery, and skill file edits.
 - `host/roles.js`: role validation and storage, preset tool listing, per-role tool restrictions, and the `subagent_role` tool.
 - `host/diagrams.js`: model guidance for the `html-diagram` fence.
+- `host/memory.js`: SQLite memory vault, automatic injection, memory tools, and compaction checkpoints.
 - `client.js`: the DSH Plus feature switches, Settings sections, Remote access UI, session delete menu and dialog, and the diagram fence layer.
 - `cordis.patch.yml`: bundle patch that inserts the Host plugin.
 - `docs/DETAIL.md`: feature behavior and limits.
+- `test/memory-vault.test.js`: focused memory vault tests.
 - `locale/en.json`: plugin title and description.
 - `icon.svg`: plugin icon.
 
@@ -94,7 +105,13 @@ node --check client.js
 for file in host/*.js; do node --check "$file"; done
 ```
 
-Reload the plugin after editing, then verify the change in DSH Desktop. No automated test suite is included.
+Run the focused tests with:
+
+```sh
+node --test test/memory-vault.test.js
+```
+
+Reload the plugin after editing, then verify the change in DSH Desktop. The memory vault has focused tests; the other features have no automated suite.
 
 ## License
 

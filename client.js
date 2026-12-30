@@ -6,7 +6,7 @@ window.__ModuleLoader__.load({
     const { useCallback, useEffect, useMemo, useRef, useState } = React
     const NS = 'dshPlus'
     const API = '/dsh-plus/api'
-    const FEATURE_KEYS = ['remoteAccess', 'sessionDelete', 'globalBehaviour', 'skillCatalog', 'subagentRoles', 'richDiagrams']
+    const FEATURE_KEYS = ['remoteAccess', 'sessionDelete', 'globalBehaviour', 'skillCatalog', 'subagentRoles', 'richDiagrams', 'memoryVault']
 
     const en = {
       sections: {
@@ -15,6 +15,7 @@ window.__ModuleLoader__.load({
         globalBehaviour: 'Global behaviour',
         skills: 'Skill catalog',
         subagentRoles: 'Subagent roles',
+        memoryVault: 'Memory vault',
       },
       common: {
         loading: 'Loading…',
@@ -52,6 +53,10 @@ window.__ModuleLoader__.load({
           richDiagrams: {
             name: 'Rich diagrams',
             description: 'Show self-contained HTML diagrams in assistant replies. The assistant writes an html-diagram block; DSH renders it as a static, script-free frame. Turning this off shows the block as code and removes the instruction.',
+          },
+          memoryVault: {
+            name: 'Memory vault',
+            description: 'Keep a local SQLite notebook of durable notes and compaction checkpoints. Relevant notes are injected automatically where the session preset allows runtime context. Turning this off stops saving and injection but keeps stored data.',
           },
         },
       },
@@ -208,7 +213,7 @@ window.__ModuleLoader__.load({
       deleteSession: {
         title: 'Delete session?',
         deletedTitle: 'Session deleted',
-        body: 'This permanently deletes “{title}”, its subagent sessions, linked side conversations, and any running work. Ordinary forks remain. This cannot be undone.',
+        body: 'This permanently deletes “{title}”, its subagent sessions, linked side conversations, and any running work. Ordinary forks remain. This cannot be undone. Memory vault notes and compaction checkpoints are kept.',
         confirm: 'Delete session',
         deleting: 'Deleting…',
         failed: 'The session could not be deleted.',
@@ -222,6 +227,34 @@ window.__ModuleLoader__.load({
           'in-use': 'Another process is using this session. Close it and try again.',
           'delete-failed': 'The session could not be deleted.',
         },
+      },
+      memory: {
+        title: 'Memory vault',
+        description: 'A local SQLite notebook shared by sessions. The assistant saves durable notes; relevant notes and pinned notes are injected automatically where the session preset allows runtime context. Successful compaction summaries are kept as checkpoints. Chat and Minimal do not receive automatic memory or the memory tools.',
+        warning: 'Memories and compaction summaries are stored locally in plain text. Sessions can receive them through automatic injection, even when memory tools are denied. Session deletion keeps this data. Clear removes the vault, but copies already recorded in session logs remain until those sessions are deleted.',
+        usageTitle: 'Storage',
+        mainUsage: '{used} of {quota} ({percent}%)',
+        totalUsage: 'Total on disk including temporary SQLite files: {total}',
+        counts: '{memories} memories, {checkpoints} checkpoints',
+        memories: 'Memories',
+        checkpoints: 'Compaction checkpoints',
+        memoriesEmpty: 'No memories saved.',
+        checkpointsEmpty: 'No compaction checkpoints saved.',
+        bounded: 'Showing the latest {count} records of each kind.',
+        pinned: 'pinned',
+        updated: 'Updated {time}',
+        clear: 'Clear memory vault',
+        clearTitle: 'Clear memory vault?',
+        clearBody: 'This permanently removes {count} records, including all compaction checkpoints. This cannot be undone.',
+        clearBodyError: 'This permanently removes all vault records and replaces an unreadable database. This cannot be undone.',
+        clearConfirm: 'Clear vault',
+        clearing: 'Clearing…',
+        cleared: 'Memory vault cleared.',
+        clearFailed: 'The memory vault could not be cleared.',
+        loadFailed: 'The memory vault could not be loaded.',
+        storageError: 'The vault could not be read: {message}',
+        captureFailed: 'The last compaction checkpoint could not be saved: {message}',
+        retry: 'Try again',
       },
     }
 
@@ -384,6 +417,12 @@ window.__ModuleLoader__.load({
         h('path', { d: 'M13 13l2.5 2 2.5-2' }))
     }
 
+    function MemoryVaultIcon({ size = 16 }) {
+      return iconSvg(size,
+        h('rect', { x: 4, y: 4, width: 16, height: 16, rx: 2 }),
+        h('path', { d: 'M8 8.5h8M8 12h8M8 15.5h5' }))
+    }
+
     const FEATURE_ICONS = {
       remoteAccess: RemoteAccessIcon,
       sessionDelete: SessionDeleteIcon,
@@ -391,6 +430,7 @@ window.__ModuleLoader__.load({
       skillCatalog: SkillCatalogIcon,
       subagentRoles: SubagentRolesIcon,
       richDiagrams: RichDiagramsIcon,
+      memoryVault: MemoryVaultIcon,
     }
 
     const css = `
@@ -462,6 +502,9 @@ window.__ModuleLoader__.load({
 .dsh-plus-tool-input{box-sizing:border-box;border:0.5px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);padding:6px 8px;font:inherit;min-width:0;flex:1 1 180px;max-width:260px}
 .dsh-plus-tool-add{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .dsh-plus-tool-add .dsh-plus-button{align-self:center}
+.dsh-plus-vault-meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.dsh-plus-badge{display:inline-flex;align-items:center;border:0.5px solid var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);padding:1px 7px;font-size:11px;line-height:16px}
+.dsh-plus-badge--pinned{border-color:transparent;background:var(--dsw-alias-brand-primary);color:var(--dsw-alias-bg-base)}
 `
 
     function requestError(code, message, status) {
@@ -470,6 +513,19 @@ window.__ModuleLoader__.load({
       error.code = code
       error.status = status
       return error
+    }
+
+    function formatBytes(bytes) {
+      if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
+      const units = ['B', 'KiB', 'MiB', 'GiB']
+      let value = bytes
+      let index = 0
+      while (value >= 1024 && index < units.length - 1) {
+        value /= 1024
+        index += 1
+      }
+      const digits = index === 0 ? 0 : value >= 100 ? 0 : value >= 10 ? 1 : 2
+      return `${value.toFixed(digits)} ${units[index]}`
     }
 
     async function api(suffix, options = {}) {
@@ -735,6 +791,128 @@ window.__ModuleLoader__.load({
             disabled: busy,
             onClick: onConfirm,
           }, confirmLabel))))
+    }
+
+    function MemoryVaultSection({ t }) {
+      const load = useCallback(() => api('/memory'), [])
+      const { state, reload } = useLoader(load)
+      const [confirming, setConfirming] = useState(false)
+      const [busy, setBusy] = useState(false)
+      const [note, setNote] = useState(null)
+      const [failure, setFailure] = useState(null)
+      const data = state.phase === 'ready' ? state.data : null
+      const total = (data?.counts?.memories ?? 0) + (data?.counts?.checkpoints ?? 0)
+
+      const clear = async () => {
+        if (busy) return
+        setBusy(true)
+        setNote(null)
+        setFailure(null)
+        try {
+          await api('/memory/clear', { method: 'POST', body: { confirm: true } })
+          setConfirming(false)
+          setNote(t('memory.cleared'))
+          await reload()
+        } catch (error) {
+          setConfirming(false)
+          setFailure(error)
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const renderRows = (rows, emptyText) => {
+        if (rows.length === 0) return h('p', { className: 'dsh-plus-empty' }, emptyText)
+        return h('ul', { className: 'dsh-plus-list' }, rows.map(row => h('li', { key: row.id, className: 'dsh-plus-item' },
+          h('p', { className: 'dsh-plus-item-name' }, row.title),
+          h('p', { className: 'dsh-plus-text' }, row.excerpt),
+          h('div', { className: 'dsh-plus-vault-meta' },
+            row.pinned ? h('span', { className: 'dsh-plus-badge dsh-plus-badge--pinned' }, t('memory.pinned')) : null,
+            ...row.tags.map(tag => h('span', { key: tag, className: 'dsh-plus-badge' }, tag)),
+            h('span', { className: 'dsh-plus-label' }, t('memory.updated', {
+              time: new Date(row.updatedAt).toLocaleString(),
+            }))))))
+      }
+
+      return h('div', { className: 'dsh-plus-section' },
+        h(Styles),
+        h('h2', { className: 'dsh-plus-heading' }, t('memory.title')),
+        h('p', { className: 'dsh-plus-text' }, t('memory.description')),
+        h('div', { className: 'dsh-plus-notice' }, t('memory.warning')),
+        state.phase === 'error'
+          ? h('div', { className: 'dsh-plus-card' },
+            h(ErrorNotice, { message: state.error?.message ?? t('memory.loadFailed') }),
+            h('div', { className: 'dsh-plus-actions' },
+              h('button', { type: 'button', className: 'dsh-plus-button', onClick: () => { void reload() } }, t('memory.retry'))))
+          : data === null
+            ? h('div', { className: 'dsh-plus-card' }, h('p', { className: 'dsh-plus-text' }, t('common.loading')))
+            : h(React.Fragment, null,
+              h('div', { className: 'dsh-plus-card' },
+                h('h3', { className: 'dsh-plus-item-name' }, t('memory.usageTitle')),
+                h('p', { className: 'dsh-plus-text' }, t('memory.mainUsage', {
+                  used: formatBytes(data.usage.mainBytes),
+                  quota: formatBytes(data.usage.quotaBytes),
+                  percent: data.usage.percent.toFixed(1),
+                })),
+                h('p', { className: 'dsh-plus-text' }, t('memory.totalUsage', {
+                  total: formatBytes(data.usage.totalBytes),
+                })),
+                h('p', { className: 'dsh-plus-text' }, t('memory.counts', {
+                  memories: data.counts.memories,
+                  checkpoints: data.counts.checkpoints,
+                })),
+                data.error === null ? null : h(ErrorNotice, {
+                  message: t('memory.storageError', { message: data.error.message }),
+                }),
+                data.lastCaptureError === null ? null : h('div', { className: 'dsh-plus-notice' }, t('memory.captureFailed', {
+                  message: data.lastCaptureError.message,
+                })),
+                h('div', { className: 'dsh-plus-actions' },
+                  h('button', {
+                    type: 'button',
+                    className: 'dsh-plus-button dsh-plus-button--danger',
+                    disabled: busy
+                      || data.error?.code === 'memory/schema-newer'
+                      || data.error?.code === 'memory/symlink-directory'
+                      || (data.error === null && total === 0),
+                    onClick: () => { setConfirming(true); setNote(null); setFailure(null) },
+                  }, t('memory.clear')),
+                  h('button', {
+                    type: 'button',
+                    className: 'dsh-plus-button',
+                    disabled: busy,
+                    onClick: () => { setNote(null); setFailure(null); void reload() },
+                  }, t('common.reload'))),
+                note === null ? null : h('p', { className: 'dsh-plus-success', role: 'status' }, note),
+                failure === null ? null : h(ErrorNotice, {
+                  message: `${t('memory.clearFailed')} ${failure.message ?? ''}`.trim(),
+                })),
+              data.error === null
+                ? h('div', { className: 'dsh-plus-card' },
+                  h('h3', { className: 'dsh-plus-item-name' }, t('memory.memories')),
+                  renderRows(data.memories, t('memory.memoriesEmpty')),
+                  h('h3', { className: 'dsh-plus-item-name' }, t('memory.checkpoints')),
+                  renderRows(data.checkpoints, t('memory.checkpointsEmpty')),
+                  data.counts.memories > data.limits.listMemories || data.counts.checkpoints > data.limits.listCheckpoints
+                    ? h('p', { className: 'dsh-plus-label' }, t('memory.bounded', {
+                      count: data.limits.listMemories,
+                    }))
+                    : null)
+                : null),
+        confirming
+          ? h(ConfirmDialog, {
+            title: t('memory.clearTitle'),
+            body: data.error === null
+              ? t('memory.clearBody', { count: total })
+              : t('memory.clearBodyError'),
+            confirmLabel: busy ? t('memory.clearing') : t('memory.clearConfirm'),
+            cancelLabel: t('common.cancel'),
+            danger: true,
+            busy,
+            onCancel: () => { if (!busy) setConfirming(false) },
+            onConfirm: () => { void clear() },
+          })
+          : null)
     }
 
     function SkillSection({ t }) {
@@ -1730,11 +1908,20 @@ window.__ModuleLoader__.load({
           locale: NS,
         }, SubagentRoleSection)
 
+        registerFeatureSection(ctx, 'memoryVault', {
+          name: 'settings.section',
+          id: 'dsh-plus-memory-vault',
+          order: 34,
+          label: () => t('sections.memoryVault'),
+          locale: NS,
+        }, MemoryVaultSection)
+
         registerSettingsIcon(ctx, 'dsh-plus-features', DshPlusIcon)
         registerSettingsIcon(ctx, 'dsh-plus-remote', RemoteAccessIcon)
         registerSettingsIcon(ctx, 'dsh-plus-global-behaviour', GlobalBehaviourIcon)
         registerSettingsIcon(ctx, 'dsh-plus-skills', SkillCatalogIcon)
         registerSettingsIcon(ctx, 'dsh-plus-subagent-roles', SubagentRolesIcon)
+        registerSettingsIcon(ctx, 'dsh-plus-memory-vault', MemoryVaultIcon)
 
         ctx.slots.inject('conversation.chat.markdown.fence', () => ctx.slots.register({
           name: 'conversation.chat.markdown.fence',

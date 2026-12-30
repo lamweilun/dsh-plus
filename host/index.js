@@ -3,6 +3,7 @@ import { createApiHandler } from './api.js'
 import { FEATURE_DEFAULTS, featureEnabled } from './features.js'
 import { createRemoteAccess } from './remote.js'
 import { registerDiagramGuidance } from './diagrams.js'
+import { registerMemoryVault } from './memory.js'
 import { registerRoleTool } from './roles.js'
 
 export const inject = ['webServer', 'connection', 'connection:authentication']
@@ -23,6 +24,7 @@ export function apply(ctx, config) {
   const remoteAccess = createRemoteAccess(ctx, () => featureEnabled(saved, 'remoteAccess'))
   const roleTools = registerRoleTool(ctx, saved)
   registerDiagramGuidance(ctx, saved)
+  const memoryVault = registerMemoryVault(ctx, saved)
   let roleToolEnabled = featureEnabled(saved, 'subagentRoles')
   ctx.effect(() => ctx.on('loader/volatile-update', paths => {
     const featuresChanged = paths.some(path => path[0] === 'features')
@@ -42,8 +44,15 @@ export function apply(ctx, config) {
         ctx.logger?.warn?.('dsh-plus: stopping remote access after disabling failed', error)
       })
     }
+    if (featuresChanged) {
+      try {
+        memoryVault.refresh()
+      } catch (error) {
+        ctx.logger?.warn?.('dsh-plus: memory vault refresh failed', error)
+      }
+    }
   }), 'dsh-plus: feature reconciliation')
-  const handler = createApiHandler(ctx, saved, remoteAccess)
+  const handler = createApiHandler(ctx, saved, remoteAccess, memoryVault)
   ctx.effect(() => ctx.webServer.register({
     kind: 'prefix',
     path: '/dsh-plus/api',
