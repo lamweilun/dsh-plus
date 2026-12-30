@@ -4,6 +4,8 @@ DSH Plus adds owner-only tools to DeepSeek Harness (DSH) Desktop. It is an indep
 
 Remote access is off by default.
 
+<img width="578" height="750" alt="image" src="https://github.com/user-attachments/assets/e7c3e560-5be7-4b5b-a9dd-48aec946991f" />
+
 ## Features
 
 - **Remote access**: In **Settings → Remote access**, start a listener on one LAN or Tailscale address. Browser access uses DSH's existing Remote connection sign-in. The page can copy the access address, copy the login link, and show a one-use QR code. Tailscale is recommended. Plain LAN HTTP is unencrypted. One address is active at a time; switching addresses requires turning Remote access off and signing in again.
