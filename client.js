@@ -56,7 +56,7 @@ window.__ModuleLoader__.load({
           },
           memoryVault: {
             name: 'Memory vault',
-            description: 'Keep a local SQLite notebook of durable notes and compaction checkpoints. Relevant notes are injected automatically where the session preset allows runtime context. Turning this off stops saving and injection but keeps stored data.',
+            description: 'Keep a local SQLite notebook of durable notes. Relevant notes are injected automatically where the session preset allows runtime context. Turning this off stops saving and injection but keeps stored data.',
           },
         },
       },
@@ -213,7 +213,7 @@ window.__ModuleLoader__.load({
       deleteSession: {
         title: 'Delete session?',
         deletedTitle: 'Session deleted',
-        body: 'This permanently deletes “{title}”, its subagent sessions, linked side conversations, and any running work. Ordinary forks remain. This cannot be undone. Memory vault notes and compaction checkpoints are kept.',
+        body: 'This permanently deletes “{title}”, its subagent sessions, linked side conversations, and any running work. Ordinary forks remain. This cannot be undone. Memory vault notes are kept.',
         confirm: 'Delete session',
         deleting: 'Deleting…',
         failed: 'The session could not be deleted.',
@@ -230,22 +230,35 @@ window.__ModuleLoader__.load({
       },
       memory: {
         title: 'Memory vault',
-        description: 'A local SQLite notebook shared by sessions. The assistant saves durable notes; relevant notes and pinned notes are injected automatically where the session preset allows runtime context. Successful compaction summaries are kept as checkpoints. Chat and Minimal do not receive automatic memory or the memory tools.',
-        warning: 'Memories and compaction summaries are stored locally in plain text. Sessions can receive them through automatic injection, even when memory tools are denied. Session deletion keeps this data. Clear removes the vault, but copies already recorded in session logs remain until those sessions are deleted.',
+        description: 'A local SQLite notebook shared by sessions. The assistant saves durable notes; relevant notes and pinned notes are injected automatically where the session preset allows runtime context. Chat and Minimal do not receive automatic memory or the memory tools.',
+        warning: 'Memories are stored locally in plain text. Sessions can receive them through automatic injection, even when memory tools are denied. Session deletion keeps this data. Clear removes the vault, but copies already recorded in session logs remain until those sessions are deleted.',
         usageTitle: 'Storage',
         mainUsage: '{used} of {quota} ({percent}%)',
         totalUsage: 'Total on disk including temporary SQLite files: {total}',
-        counts: '{memories} memories, {checkpoints} checkpoints',
+        counts: '{memories} memories',
         memories: 'Memories',
-        checkpoints: 'Compaction checkpoints',
         memoriesEmpty: 'No memories saved.',
-        checkpointsEmpty: 'No compaction checkpoints saved.',
-        bounded: 'Showing the latest {count} records of each kind.',
+        bounded: 'Showing the latest {count} memories.',
         pinned: 'pinned',
         updated: 'Updated {time}',
+        edit: 'Edit',
+        delete: 'Delete',
+        save: 'Save',
+        saving: 'Saving…',
+        saved: 'Entry saved.',
+        deleted: 'Entry deleted.',
+        titleLabel: 'Title',
+        contentLabel: 'Content',
+        tagsLabel: 'Tags',
+        tagsHint: 'Separate tags with commas.',
+        pinnedLabel: 'Pin this note for automatic injection',
+        deleteTitle: 'Delete entry?',
+        deleteBody: 'This permanently deletes “{title}”. This cannot be undone.',
+        deleteConfirm: 'Delete entry',
+        deleting: 'Deleting…',
         clear: 'Clear memory vault',
         clearTitle: 'Clear memory vault?',
-        clearBody: 'This permanently removes {count} records, including all compaction checkpoints. This cannot be undone.',
+        clearBody: 'This permanently removes {count} records. This cannot be undone.',
         clearBodyError: 'This permanently removes all vault records and replaces an unreadable database. This cannot be undone.',
         clearConfirm: 'Clear vault',
         clearing: 'Clearing…',
@@ -253,7 +266,6 @@ window.__ModuleLoader__.load({
         clearFailed: 'The memory vault could not be cleared.',
         loadFailed: 'The memory vault could not be loaded.',
         storageError: 'The vault could not be read: {message}',
-        captureFailed: 'The last compaction checkpoint could not be saved: {message}',
         retry: 'Try again',
       },
     }
@@ -800,8 +812,14 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false)
       const [note, setNote] = useState(null)
       const [failure, setFailure] = useState(null)
+      const [editingId, setEditingId] = useState(null)
+      const [draft, setDraft] = useState(null)
+      const [entryBusy, setEntryBusy] = useState(null)
+      const [entryFailure, setEntryFailure] = useState(null)
+      const [deleting, setDeleting] = useState(null)
       const data = state.phase === 'ready' ? state.data : null
-      const total = (data?.counts?.memories ?? 0) + (data?.counts?.checkpoints ?? 0)
+      const total = data?.counts?.memories ?? 0
+      const entryActionsDisabled = entryBusy !== null || deleting !== null || editingId !== null
 
       const clear = async () => {
         if (busy) return
@@ -821,17 +839,188 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const renderRows = (rows, emptyText) => {
-        if (rows.length === 0) return h('p', { className: 'dsh-plus-empty' }, emptyText)
-        return h('ul', { className: 'dsh-plus-list' }, rows.map(row => h('li', { key: row.id, className: 'dsh-plus-item' },
-          h('p', { className: 'dsh-plus-item-name' }, row.title),
-          h('p', { className: 'dsh-plus-text' }, row.excerpt),
-          h('div', { className: 'dsh-plus-vault-meta' },
-            row.pinned ? h('span', { className: 'dsh-plus-badge dsh-plus-badge--pinned' }, t('memory.pinned')) : null,
-            ...row.tags.map(tag => h('span', { key: tag, className: 'dsh-plus-badge' }, tag)),
-            h('span', { className: 'dsh-plus-label' }, t('memory.updated', {
-              time: new Date(row.updatedAt).toLocaleString(),
-            }))))))
+      const resetEntry = () => {
+        setEditingId(null)
+        setDraft(null)
+        setEntryFailure(null)
+      }
+
+      const closeEntry = () => {
+        if (entryBusy !== null) return
+        resetEntry()
+      }
+
+      const updateDraft = patch => {
+        setDraft(current => ({ ...current, ...patch }))
+        setEntryFailure(null)
+        setNote(null)
+      }
+
+      const openEntry = async row => {
+        if (entryBusy !== null) return
+        setEditingId(row.id)
+        setDraft(null)
+        setEntryBusy('load')
+        setEntryFailure(null)
+        setNote(null)
+        try {
+          const result = await api(`/memory/entry?id=${encodeURIComponent(row.id)}`)
+          setDraft({
+            title: result.entry.title,
+            content: result.entry.content,
+            tags: result.entry.tags.join(', '),
+            originalTags: result.entry.tags,
+            originalTagsText: result.entry.tags.join(', '),
+            pinned: result.entry.pinned,
+            updatedAt: result.entry.updatedAt,
+          })
+        } catch (error) {
+          setEditingId(null)
+          setEntryFailure(error)
+        } finally {
+          setEntryBusy(null)
+        }
+      }
+
+      const saveEntry = async () => {
+        if (entryBusy !== null || draft === null || editingId === null) return
+        setEntryBusy('save')
+        setEntryFailure(null)
+        setNote(null)
+        try {
+          await api('/memory/entry', {
+            method: 'POST',
+            body: {
+              id: editingId,
+              title: draft.title,
+              content: draft.content,
+              tags: draft.tags === draft.originalTagsText
+                ? draft.originalTags
+                : draft.tags.split(',').map(tag => tag.trim()).filter(tag => tag.length > 0),
+              pinned: draft.pinned,
+              expectedUpdatedAt: draft.updatedAt,
+            },
+          })
+          resetEntry()
+          setNote(t('memory.saved'))
+          await reload()
+        } catch (error) {
+          setEntryFailure(error)
+        } finally {
+          setEntryBusy(null)
+        }
+      }
+
+      const removeEntry = async () => {
+        if (deleting === null || entryBusy !== null) return
+        setEntryBusy('delete')
+        setEntryFailure(null)
+        setNote(null)
+        try {
+          await api('/memory/delete', { method: 'POST', body: { id: deleting.id } })
+          if (editingId === deleting.id) resetEntry()
+          setDeleting(null)
+          setNote(t('memory.deleted'))
+          await reload()
+        } catch (error) {
+          setDeleting(null)
+          setEntryFailure(error)
+        } finally {
+          setEntryBusy(null)
+        }
+      }
+
+      const renderEditor = () => draft === null
+        ? h('p', { className: 'dsh-plus-text' }, t('common.loading'))
+        : [
+          h('label', { key: 'title', className: 'dsh-plus-field' },
+            h('span', { className: 'dsh-plus-label' }, t('memory.titleLabel')),
+            h('input', {
+              type: 'text',
+              className: 'dsh-plus-select',
+              value: draft.title,
+              disabled: entryBusy !== null,
+              onChange: event => updateDraft({ title: event.target.value }),
+            })),
+          h('label', { key: 'content', className: 'dsh-plus-field' },
+            h('span', { className: 'dsh-plus-label' }, t('memory.contentLabel')),
+            h('textarea', {
+              className: 'dsh-plus-textarea',
+              value: draft.content,
+              disabled: entryBusy !== null,
+              spellCheck: false,
+              onChange: event => updateDraft({ content: event.target.value }),
+            })),
+          h('label', { key: 'tags', className: 'dsh-plus-field' },
+            h('span', { className: 'dsh-plus-label' }, t('memory.tagsLabel')),
+            h('input', {
+              type: 'text',
+              className: 'dsh-plus-select',
+              value: draft.tags,
+              disabled: entryBusy !== null,
+              onChange: event => updateDraft({ tags: event.target.value }),
+            }),
+            h('span', { className: 'dsh-plus-label' }, t('memory.tagsHint'))),
+          h('label', { key: 'pinned', className: 'dsh-plus-check' },
+            h('input', {
+                type: 'checkbox',
+                checked: draft.pinned,
+                disabled: entryBusy !== null,
+                onChange: event => updateDraft({ pinned: event.target.checked }),
+              }),
+            t('memory.pinnedLabel')),
+          h('div', { key: 'actions', className: 'dsh-plus-actions' },
+            h('button', {
+              type: 'button',
+              className: 'dsh-plus-button dsh-plus-button--primary',
+              disabled: entryBusy !== null || draft.title.trim().length === 0 || draft.content.trim().length === 0,
+              onClick: () => { void saveEntry() },
+            }, entryBusy === 'save' ? t('memory.saving') : t('memory.save')),
+            h('button', {
+              type: 'button',
+              className: 'dsh-plus-button',
+              disabled: entryBusy !== null,
+              onClick: closeEntry,
+            }, t('common.cancel'))),
+          entryFailure === null ? null : h(ErrorNotice, { key: 'failure', message: entryFailure.message }),
+        ]
+
+      const renderRows = () => {
+        const rows = data.memories
+        if (rows.length === 0) return h('p', { className: 'dsh-plus-empty' }, t('memory.memoriesEmpty'))
+        return h('ul', { className: 'dsh-plus-list' }, rows.map(row => {
+          if (editingId === row.id) {
+            return h('li', { key: row.id, className: 'dsh-plus-item dsh-plus-item--editing' }, renderEditor())
+          }
+          return h('li', { key: row.id, className: 'dsh-plus-item' },
+            h('div', { className: 'dsh-plus-item-row' },
+              h('div', { className: 'dsh-plus-item-main' },
+                h('p', { className: 'dsh-plus-item-name' }, row.title),
+                h('p', { className: 'dsh-plus-text' }, row.excerpt),
+                h('div', { className: 'dsh-plus-vault-meta' },
+                  row.pinned ? h('span', { className: 'dsh-plus-badge dsh-plus-badge--pinned' }, t('memory.pinned')) : null,
+                  ...row.tags.map(tag => h('span', { key: tag, className: 'dsh-plus-badge' }, tag)),
+                  h('span', { className: 'dsh-plus-label' }, t('memory.updated', {
+                    time: new Date(row.updatedAt).toLocaleString(),
+                  })))),
+              h('div', { className: 'dsh-plus-actions' },
+                h('button', {
+                  type: 'button',
+                  className: 'dsh-plus-button',
+                  disabled: entryActionsDisabled,
+                  onClick: () => { void openEntry(row) },
+                }, t('memory.edit')),
+                h('button', {
+                  type: 'button',
+                  className: 'dsh-plus-button dsh-plus-button--danger',
+                  disabled: entryActionsDisabled,
+                  onClick: () => {
+                    setDeleting(row)
+                    setEntryFailure(null)
+                    setNote(null)
+                  },
+                }, t('memory.delete')))))
+        }))
       }
 
       return h('div', { className: 'dsh-plus-section' },
@@ -859,19 +1048,16 @@ window.__ModuleLoader__.load({
                 })),
                 h('p', { className: 'dsh-plus-text' }, t('memory.counts', {
                   memories: data.counts.memories,
-                  checkpoints: data.counts.checkpoints,
                 })),
                 data.error === null ? null : h(ErrorNotice, {
                   message: t('memory.storageError', { message: data.error.message }),
                 }),
-                data.lastCaptureError === null ? null : h('div', { className: 'dsh-plus-notice' }, t('memory.captureFailed', {
-                  message: data.lastCaptureError.message,
-                })),
                 h('div', { className: 'dsh-plus-actions' },
                   h('button', {
                     type: 'button',
                     className: 'dsh-plus-button dsh-plus-button--danger',
                     disabled: busy
+                      || entryActionsDisabled
                       || data.error?.code === 'memory/schema-newer'
                       || data.error?.code === 'memory/symlink-directory'
                       || (data.error === null && total === 0),
@@ -880,7 +1066,7 @@ window.__ModuleLoader__.load({
                   h('button', {
                     type: 'button',
                     className: 'dsh-plus-button',
-                    disabled: busy,
+                    disabled: busy || entryActionsDisabled,
                     onClick: () => { setNote(null); setFailure(null); void reload() },
                   }, t('common.reload'))),
                 note === null ? null : h('p', { className: 'dsh-plus-success', role: 'status' }, note),
@@ -890,15 +1076,31 @@ window.__ModuleLoader__.load({
               data.error === null
                 ? h('div', { className: 'dsh-plus-card' },
                   h('h3', { className: 'dsh-plus-item-name' }, t('memory.memories')),
-                  renderRows(data.memories, t('memory.memoriesEmpty')),
-                  h('h3', { className: 'dsh-plus-item-name' }, t('memory.checkpoints')),
-                  renderRows(data.checkpoints, t('memory.checkpointsEmpty')),
-                  data.counts.memories > data.limits.listMemories || data.counts.checkpoints > data.limits.listCheckpoints
+                  renderRows(),
+                  editingId !== null
+                    && !data.memories.some(row => row.id === editingId)
+                    ? h('ul', { className: 'dsh-plus-list' },
+                      h('li', { className: 'dsh-plus-item dsh-plus-item--editing' }, renderEditor()))
+                    : null,
+                  data.counts.memories > data.limits.listMemories
                     ? h('p', { className: 'dsh-plus-label' }, t('memory.bounded', {
                       count: data.limits.listMemories,
                     }))
-                    : null)
+                    : null,
+                  entryFailure === null || editingId !== null ? null : h(ErrorNotice, { message: entryFailure.message }))
                 : null),
+        deleting === null
+          ? null
+          : h(ConfirmDialog, {
+            title: t('memory.deleteTitle'),
+            body: t('memory.deleteBody', { title: deleting.title }),
+            confirmLabel: entryBusy === 'delete' ? t('memory.deleting') : t('memory.deleteConfirm'),
+            cancelLabel: t('common.cancel'),
+            danger: true,
+            busy: entryBusy !== null,
+            onCancel: () => { if (entryBusy === null) setDeleting(null) },
+            onConfirm: () => { void removeEntry() },
+          }),
         confirming
           ? h(ConfirmDialog, {
             title: t('memory.clearTitle'),

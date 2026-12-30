@@ -162,33 +162,70 @@ test('stores, searches, updates, and clears memories', () => {
   }
 })
 
-test('deduplicates checkpoints and keeps them read-only', () => {
+test('reads, updates, and deletes memories with conflict detection', () => {
   const fixture = temporaryStore()
   try {
-    fixture.store.saveMemory({
-      title: 'Compaction preference',
-      content: 'A memory about the editor.',
+    const memory = fixture.store.saveMemory({
+      title: 'Editor',
+      content: 'The user prefers Helix.',
+      tags: ['preferences'],
+      pinned: true,
     })
-    const checkpoint = fixture.store.saveCheckpoint({
-      compactionId: 'compaction-1',
-      sessionId: 'session-1',
-      text: 'Older discussion about the editor and the project.',
-      time: Date.now(),
+    const loaded = fixture.store.getEntry(memory.id)
+    assert.equal(loaded.content, 'The user prefers Helix.')
+    fixture.store.updateEntry({
+      id: memory.id,
+      title: 'Preferred editor',
+      content: 'The user prefers Helix for all edits.',
+      tags: ['preferences', 'tools'],
+      pinned: false,
+      expectedUpdatedAt: loaded.updatedAt,
     })
-    const duplicate = fixture.store.saveCheckpoint({
-      compactionId: 'compaction-1',
-      sessionId: 'session-1',
-      text: 'Older discussion about the editor and the project.',
-      time: Date.now(),
-    })
-    assert.equal(checkpoint.inserted, true)
-    assert.equal(duplicate.inserted, false)
-    assert.equal(fixture.store.state().counts.checkpoints, 1)
-    assert.equal(fixture.store.search(queryTerms('older discussion'), 5)[0].kind, 'checkpoint')
+    const updated = fixture.store.getEntry(memory.id)
+    assert.equal(updated.title, 'Preferred editor')
+    assert.equal(updated.content, 'The user prefers Helix for all edits.')
+    assert.deepEqual(updated.tags, ['preferences', 'tools'])
+    assert.equal(updated.pinned, false)
     assert.throws(
-      () => fixture.store.saveMemory({ id: checkpoint.id, title: 'Change', content: 'Change' }),
-      error => error instanceof MemoryVaultError && error.code === 'memory/read-only',
+      () => fixture.store.updateEntry({
+        id: memory.id,
+        title: 'Stale',
+        content: 'Stale',
+        expectedUpdatedAt: loaded.updatedAt,
+      }),
+      error => error instanceof MemoryVaultError && error.code === 'memory/changed',
     )
+    assert.deepEqual(fixture.store.deleteEntry(memory.id), { id: memory.id })
+    assert.equal(fixture.store.state().counts.memories, 0)
+    assert.throws(
+      () => fixture.store.deleteEntry(memory.id),
+      error => error instanceof MemoryVaultError && error.code === 'memory/not-found',
+    )
+  } finally {
+    fixture.remove()
+  }
+})
+
+test('removes legacy checkpoints when opening a version 1 vault', () => {
+  const fixture = temporaryStore()
+  try {
+    const saved = fixture.store.saveMemory({ title: 'Keep', content: 'Kept.' })
+    fixture.store.close()
+    const db = new DatabaseSync(fixture.store.filePath)
+    db.prepare(`INSERT INTO memory_entries
+      (id, title, content, tags, pinned, kind, source_session_id, source_key, created_at, updated_at)
+      VALUES (?, ?, ?, ?, 0, 'checkpoint', ?, ?, ?, ?)`)
+      .run('abcdefabcdef', 'Legacy checkpoint', 'Old summary.', '["compaction"]', 'session-1', 'compaction:old',
+        '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
+    db.exec('PRAGMA user_version = 1')
+    db.close()
+    const reopened = new MemoryStore({ filePath: fixture.store.filePath, displayPath: 'test' })
+    assert.equal(reopened.state().counts.memories, 1)
+    assert.equal(reopened.getEntry(saved.id).content, 'Kept.')
+    reopened.close()
+    const check = new DatabaseSync(fixture.store.filePath)
+    assert.equal(check.prepare("SELECT COUNT(*) AS count FROM memory_entries WHERE kind = 'checkpoint'").get().count, 0)
+    check.close()
   } finally {
     fixture.remove()
   }
@@ -198,7 +235,7 @@ test('refuses a newer schema and replaces an unreadable file only on clear', () 
   const fixture = temporaryStore()
   try {
     const db = new DatabaseSync(fixture.store.filePath)
-    db.exec('PRAGMA user_version = 2')
+    db.exec('PRAGMA user_version = 3')
     db.close()
     assert.equal(fixture.store.state().error.code, 'memory/schema-newer')
     assert.throws(() => fixture.store.clear(), error => error.code === 'memory/schema-newer')
@@ -325,27 +362,9 @@ test('injects the current claimed message on the first turn and stops when the f
     controller.refresh()
     assert.equal(ctx.contextDefinitions.length, 0)
     assert.equal(ctx.tools.size, 0)
-    ctx.emit('session/event', session, {
-      type: 'compaction/summary',
-      data: { compactionId: 'off-1', summary: [{ type: 'text', text: 'Hidden discussion.' }] },
-    })
-    ctx.emit('session/event', session, { type: 'compaction/end', data: { compactionId: 'off-1' } })
-    assert.equal(controller.state().counts.checkpoints, 0)
-
     config.features.memoryVault = true
     controller.refresh()
-    ctx.emit('session/event', session, {
-      type: 'compaction/summary',
-      data: { compactionId: 'on-1', summary: [{ type: 'text', text: 'Saved discussion about the editor.' }] },
-    })
-    ctx.emit('session/event', session, { type: 'compaction/end', data: { compactionId: 'on-1' } })
-    assert.equal(controller.state().counts.checkpoints, 1)
-    ctx.emit('session/event', session, {
-      type: 'compaction/summary',
-      data: { compactionId: 'failed-1', summary: [{ type: 'text', text: 'Failed discussion.' }] },
-    })
-    ctx.emit('session/event', session, { type: 'compaction/end', data: { compactionId: 'failed-1', error: 'failed' } })
-    assert.equal(controller.state().counts.checkpoints, 1)
+    assert.equal(ctx.tools.size, 3)
   } finally {
     ctx.cleanup()
     fixture.remove()

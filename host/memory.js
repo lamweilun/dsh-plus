@@ -8,7 +8,6 @@ import { resolveDshHome } from './files.js'
 import { currentPreset } from './roles.js'
 
 export const MAX_MEMORY_BYTES = 16 * 1024
-export const MAX_CHECKPOINT_BYTES = 64 * 1024
 export const MAX_TITLE_CHARS = 120
 export const MAX_TAGS = 10
 export const MAX_TAG_CHARS = 32
@@ -19,20 +18,17 @@ export const MAX_INJECT_ENTRIES = 6
 export const MAX_INJECT_BYTES = 8 * 1024
 export const QUOTA_BYTES = 1024 * 1024 * 1024
 
-const SCHEMA_VERSION = 1
+const SCHEMA_VERSION = 2
 const MAX_QUERY_TERMS = 8
 const MAX_FTS_CANDIDATES = 24
-const LIST_PER_KIND = 50
+const LIST_LIMIT = 50
 const MAX_CLAIMED = 6
-const MAX_PENDING_COMPACTIONS = 20
 const LIMITS = Object.freeze({
   memoryBytes: MAX_MEMORY_BYTES,
-  checkpointBytes: MAX_CHECKPOINT_BYTES,
   titleChars: MAX_TITLE_CHARS,
   tags: MAX_TAGS,
   tagChars: MAX_TAG_CHARS,
-  listMemories: LIST_PER_KIND,
-  listCheckpoints: LIST_PER_KIND,
+  listMemories: LIST_LIMIT,
   injectionEntries: MAX_INJECT_ENTRIES,
   injectionBytes: MAX_INJECT_BYTES,
   searchResults: MAX_SEARCH_RESULTS,
@@ -244,6 +240,11 @@ function newId() {
   return randomBytes(6).toString('hex')
 }
 
+function nextTimestamp(previous) {
+  const parsed = Date.parse(previous)
+  return new Date(Number.isFinite(parsed) && parsed >= Date.now() ? parsed + 1 : Date.now()).toISOString()
+}
+
 export function queryTerms(text) {
   if (typeof text !== 'string') return []
   const seen = new Set()
@@ -263,15 +264,6 @@ function messageText(message) {
     .filter(block => block?.type === 'text' && typeof block.text === 'string')
     .map(block => block.text)
     .join('\n')
-}
-
-function summaryText(blocks) {
-  if (!Array.isArray(blocks)) return ''
-  return blocks
-    .filter(block => block?.type === 'text' && typeof block.text === 'string')
-    .map(block => block.text)
-    .join('\n\n')
-    .trim()
 }
 
 export function renderMemoryContext(rows) {
@@ -314,7 +306,6 @@ export class MemoryStore {
     this.displayPath = options.displayPath ?? paths.displayPath
     this.quotaBytes = options.quotaBytes ?? QUOTA_BYTES
     this.db = null
-    this.lastCaptureError = null
   }
 
   mapError(error) {
@@ -387,6 +378,21 @@ export class MemoryStore {
           try { db.exec('ROLLBACK') } catch {}
           throw error
         }
+      } else if (version === 1) {
+        db.exec('BEGIN IMMEDIATE')
+        try {
+          const current = Number(db.prepare('PRAGMA user_version').get().user_version)
+          if (current === 1) {
+            db.exec("DELETE FROM memory_entries WHERE kind = 'checkpoint'")
+            db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
+          } else if (current > SCHEMA_VERSION) {
+            throw new MemoryVaultError('memory/schema-newer', 'The memory vault was created by a newer DSH Plus version.', 409)
+          }
+          db.exec('COMMIT')
+        } catch (error) {
+          try { db.exec('ROLLBACK') } catch {}
+          throw error
+        }
       } else if (version !== SCHEMA_VERSION) {
         throw new MemoryVaultError('memory/unavailable', 'The memory vault schema version is not supported.', 503)
       }
@@ -439,42 +445,24 @@ export class MemoryStore {
     }
   }
 
-  setCaptureError(error) {
-    this.lastCaptureError = error === null
-      ? null
-      : { message: errorMessage(error), at: new Date().toISOString() }
-  }
-
-  listRecent(kind, limit) {
+  listRecent(limit) {
     const db = this.ensure()
-    return db.prepare('SELECT * FROM memory_entries WHERE kind = ? ORDER BY updated_at DESC LIMIT ?')
-      .all(kind, limit)
-      .map(mapSummary)
-  }
-
-  listRecentAll(limit) {
-    const db = this.ensure()
-    return db.prepare(`SELECT * FROM memory_entries
-      ORDER BY updated_at DESC
-      LIMIT ?`)
+    return db.prepare('SELECT * FROM memory_entries ORDER BY updated_at DESC LIMIT ?')
       .all(limit)
       .map(mapSummary)
   }
 
   state() {
     const usage = this.usage()
-    let counts = { memories: 0, checkpoints: 0 }
+    let counts = { memories: 0 }
     let memories = []
-    let checkpoints = []
     let error = null
     try {
       const db = this.ensure()
       counts = {
-        memories: Number(db.prepare("SELECT COUNT(*) AS count FROM memory_entries WHERE kind = 'memory'").get().count),
-        checkpoints: Number(db.prepare("SELECT COUNT(*) AS count FROM memory_entries WHERE kind = 'checkpoint'").get().count),
+        memories: Number(db.prepare('SELECT COUNT(*) AS count FROM memory_entries').get().count),
       }
-      memories = this.listRecent('memory', LIST_PER_KIND)
-      checkpoints = this.listRecent('checkpoint', LIST_PER_KIND)
+      memories = this.listRecent(LIST_LIMIT)
     } catch (failure) {
       const mapped = this.mapError(failure)
       error = { code: mapped.code, message: mapped.message }
@@ -485,10 +473,8 @@ export class MemoryStore {
       limits: LIMITS,
       counts,
       memories,
-      checkpoints,
       usage,
       error,
-      lastCaptureError: this.lastCaptureError,
     }
   }
 
@@ -518,15 +504,13 @@ export class MemoryStore {
     try {
       const current = db.prepare('SELECT * FROM memory_entries WHERE id = ?').get(id)
       if (current === undefined) throw new MemoryVaultError('memory/not-found', 'No memory with that id exists.', 404)
-      if (current.kind === 'checkpoint') {
-        throw new MemoryVaultError('memory/read-only', 'Compaction checkpoints cannot be edited.', 409)
-      }
       const nextTags = tags === undefined ? parseTags(current.tags) : tags
       const nextPinned = pinned === undefined ? current.pinned === 1 : pinned
+      const updatedAt = nextTimestamp(current.updated_at)
       db.prepare(`UPDATE memory_entries
         SET title = ?, content = ?, tags = ?, pinned = ?, updated_at = ?
-        WHERE id = ? AND kind = 'memory'`)
-        .run(title, content, JSON.stringify(nextTags), nextPinned ? 1 : 0, now, id)
+        WHERE id = ?`)
+        .run(title, content, JSON.stringify(nextTags), nextPinned ? 1 : 0, updatedAt, id)
       db.exec('COMMIT')
       return { id, title, pinned: nextPinned }
     } catch (error) {
@@ -535,35 +519,54 @@ export class MemoryStore {
     }
   }
 
-  saveCheckpoint(input) {
-    if (!objectValue(input)) throw new MemoryVaultError('memory/invalid', 'A checkpoint object is required.')
-    if (typeof input.compactionId !== 'string' || input.compactionId.length === 0) {
-      throw new MemoryVaultError('memory/invalid', 'A compaction id is required.')
-    }
-    if (typeof input.sessionId !== 'string' || input.sessionId.length === 0) {
-      throw new MemoryVaultError('memory/invalid', 'A session id is required.')
-    }
-    const sourceKey = `compaction:${input.compactionId}`
-    if (typeof input.text !== 'string' || input.text.trim().length === 0) {
-      throw new MemoryVaultError('memory/invalid', 'checkpoint content cannot be empty.')
-    }
-    const truncationMarker = '\n[checkpoint truncated at 64 KiB]'
-    const content = byteLength(input.text) > MAX_CHECKPOINT_BYTES
-      ? `${truncateUtf8(input.text, MAX_CHECKPOINT_BYTES - byteLength(truncationMarker))}${truncationMarker}`
-      : input.text
-    const time = Number.isFinite(input.time) ? input.time : Date.now()
-    const now = new Date(time).toISOString()
-    const title = validateTitle(`Compaction checkpoint ${now}`)
+  getEntry(id) {
+    const entryId = validateId(id)
     const db = this.ensure()
-    const id = newId()
+    const row = db.prepare('SELECT * FROM memory_entries WHERE id = ?').get(entryId)
+    if (row === undefined) throw new MemoryVaultError('memory/not-found', 'No memory with that id exists.', 404)
+    return mapEntry(row)
+  }
+
+  updateEntry(input) {
+    if (!objectValue(input)) throw new MemoryVaultError('memory/invalid', 'A memory object is required.')
+    const id = validateId(input.id)
+    if (typeof input.expectedUpdatedAt !== 'string') {
+      throw new MemoryVaultError('memory/invalid', 'expectedUpdatedAt must be a string.')
+    }
+    const db = this.ensure()
     db.exec('BEGIN IMMEDIATE')
     try {
-      const result = db.prepare(`INSERT OR IGNORE INTO memory_entries
-        (id, title, content, tags, pinned, kind, source_session_id, source_key, created_at, updated_at)
-        VALUES (?, ?, ?, ?, 0, 'checkpoint', ?, ?, ?, ?)`)
-        .run(id, title, content, JSON.stringify(['compaction']), input.sessionId, sourceKey, now, now)
+      const current = db.prepare('SELECT * FROM memory_entries WHERE id = ?').get(id)
+      if (current === undefined) throw new MemoryVaultError('memory/not-found', 'No memory with that id exists.', 404)
+      if (current.updated_at !== input.expectedUpdatedAt) {
+        throw new MemoryVaultError('memory/changed', 'This entry changed after it was loaded. Reload it and try again.', 409)
+      }
+      const title = validateTitle(input.title)
+      const content = validateContent(input.content, MAX_MEMORY_BYTES, 'content')
+      const nextTags = input.tags === undefined ? parseTags(current.tags) : validateTags(input.tags)
+      const nextPinned = input.pinned === undefined ? current.pinned === 1 : validatePinned(input.pinned)
+      const updatedAt = nextTimestamp(current.updated_at)
+      db.prepare(`UPDATE memory_entries
+        SET title = ?, content = ?, tags = ?, pinned = ?, updated_at = ?
+        WHERE id = ?`)
+        .run(title, content, JSON.stringify(nextTags), nextPinned ? 1 : 0, updatedAt, id)
       db.exec('COMMIT')
-      return { id: result.changes === 1 ? id : null, title, inserted: result.changes === 1 }
+      return { id, title, pinned: nextPinned }
+    } catch (error) {
+      try { db.exec('ROLLBACK') } catch {}
+      throw this.mapError(error)
+    }
+  }
+
+  deleteEntry(id) {
+    const entryId = validateId(id)
+    const db = this.ensure()
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const result = db.prepare('DELETE FROM memory_entries WHERE id = ?').run(entryId)
+      if (result.changes === 0) throw new MemoryVaultError('memory/not-found', 'No memory with that id exists.', 404)
+      db.exec('COMMIT')
+      return { id: entryId }
     } catch (error) {
       try { db.exec('ROLLBACK') } catch {}
       throw this.mapError(error)
@@ -572,10 +575,7 @@ export class MemoryStore {
 
   candidates(terms, options) {
     const db = this.ensure()
-    const includeCheckpoints = options.includeCheckpoints === true
     const limit = options.limit
-    const kindClause = includeCheckpoints ? '' : "AND e.kind = 'memory'"
-    const kindOrder = includeCheckpoints ? "CASE e.kind WHEN 'memory' THEN 0 ELSE 1 END," : ''
     const rows = []
     const seen = new Set()
     const add = row => {
@@ -596,8 +596,8 @@ export class MemoryStore {
         const found = db.prepare(`SELECT e.*, bm25(memory_entries_fts, 5.0, 3.0, 1.0) AS rank
           FROM memory_entries_fts
           JOIN memory_entries e ON e.rowid = memory_entries_fts.rowid
-          WHERE memory_entries_fts MATCH ? ${kindClause}
-          ORDER BY ${kindOrder} rank, e.updated_at DESC
+          WHERE memory_entries_fts MATCH ?
+          ORDER BY rank, e.updated_at DESC
           LIMIT ?`).all(match, limit)
         ftsCount = found.length
         for (const row of found) add(row)
@@ -610,8 +610,8 @@ export class MemoryStore {
       const params = terms.flatMap(term => [term, term, term])
       try {
         const found = db.prepare(`SELECT e.* FROM memory_entries e
-          WHERE (${conditions}) ${kindClause}
-          ORDER BY ${kindOrder} e.updated_at DESC
+          WHERE (${conditions})
+          ORDER BY e.updated_at DESC
           LIMIT ?`).all(...params, limit)
         for (const row of found) add(row)
       } catch {}
@@ -621,7 +621,6 @@ export class MemoryStore {
 
   selectForInjection(terms) {
     return this.candidates(terms, {
-      includeCheckpoints: false,
       pinnedFirst: true,
       limit: MAX_FTS_CANDIDATES,
     })
@@ -629,7 +628,6 @@ export class MemoryStore {
 
   search(terms, limit) {
     return this.candidates(terms, {
-      includeCheckpoints: true,
       pinnedFirst: false,
       limit,
     }).map(row => ({
@@ -711,7 +709,6 @@ export class MemoryStore {
         throw mapped
       }
     }
-    this.setCaptureError(null)
     return this.state()
   }
 }
@@ -791,7 +788,7 @@ function saveTool(store, enabled, allowed) {
 function searchTool(store, enabled, allowed) {
   return toolDefinition(
     'memory_search',
-    'Search the local memory vault for saved notes and compaction checkpoints. Use this to check for duplicates before saving or to find notes that were not injected automatically. Returns short excerpts; use memory_read for full text.',
+    'Search the local memory vault for saved notes. Use this to check for duplicates before saving or to find notes that were not injected automatically. Returns short excerpts; use memory_read for full text.',
     {
       type: 'object',
       additionalProperties: false,
@@ -841,7 +838,7 @@ function searchTool(store, enabled, allowed) {
       }
       const limit = args.limit ?? 10
       if (args.query === undefined) {
-        return { entries: store.listRecentAll(limit) }
+        return { entries: store.listRecent(limit) }
       }
       const terms = queryTerms(args.query)
       if (terms.length === 0) return { entries: [] }
@@ -853,7 +850,7 @@ function searchTool(store, enabled, allowed) {
 function readTool(store, enabled, allowed) {
   return toolDefinition(
     'memory_read',
-    'Read full memory notes or compaction checkpoints by id. Use this after memory_search, or when an automatically injected entry was truncated.',
+    'Read full memory notes by id. Use this after memory_search, or when an automatically injected entry was truncated.',
     {
       type: 'object',
       additionalProperties: false,
@@ -917,7 +914,6 @@ function readTool(store, enabled, allowed) {
 export function registerMemoryVault(ctx, config, options = {}) {
   const store = new MemoryStore(options)
   const claimed = new Map()
-  const pendingCompactions = new Map()
   let contextScope
   let toolsScope
   let disposers = []
@@ -1010,42 +1006,6 @@ export function registerMemoryVault(ctx, config, options = {}) {
     if (!enabled()) return
     if (event.type === 'step/end' || event.type === 'turn/end') {
       claimed.delete(session.id)
-      return
-    }
-    if (event.type === 'compaction/summary') {
-      const compactionId = event.data?.compactionId
-      const text = summaryText(event.data?.summary)
-      if (compactionId === undefined || text.length === 0) return
-      pendingCompactions.set(String(compactionId), {
-        sessionId: session.id,
-        text,
-        time: event.time,
-      })
-      if (pendingCompactions.size > MAX_PENDING_COMPACTIONS) {
-        const oldest = pendingCompactions.keys().next().value
-        pendingCompactions.delete(oldest)
-      }
-      return
-    }
-    if (event.type === 'compaction/end') {
-      const compactionId = event.data?.compactionId
-      if (compactionId === undefined) return
-      const key = String(compactionId)
-      const pending = pendingCompactions.get(key)
-      pendingCompactions.delete(key)
-      if (pending === undefined || event.data?.error != null) return
-      try {
-        store.saveCheckpoint({
-          compactionId: key,
-          sessionId: pending.sessionId,
-          text: pending.text,
-          time: pending.time,
-        })
-        store.setCaptureError(null)
-      } catch (error) {
-        store.setCaptureError(error)
-        ctx.logger?.warn?.('dsh-plus: saving a compaction checkpoint failed', error)
-      }
     }
   }
 
@@ -1055,7 +1015,6 @@ export function registerMemoryVault(ctx, config, options = {}) {
     }
     disposers = []
     claimed.clear()
-    pendingCompactions.clear()
   }
 
   const sync = () => {
@@ -1135,5 +1094,8 @@ export function registerMemoryVault(ctx, config, options = {}) {
     refresh: sync,
     state: () => store.state(),
     clear: () => store.clear(),
+    getEntry: id => store.getEntry(id),
+    updateEntry: input => store.updateEntry(input),
+    deleteEntry: id => store.deleteEntry(id),
   }
 }

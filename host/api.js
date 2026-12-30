@@ -23,6 +23,7 @@ const REMOTE_BODY_LIMIT = 4096
 const QR_BODY_LIMIT = 16 * 1024
 const FEATURE_BODY_LIMIT = 4096
 const MEMORY_BODY_LIMIT = 4096
+const MEMORY_ENTRY_BODY_LIMIT = 512 * 1024
 const SKILL_BODY_LIMIT = 2 * 1024 * 1024
 const SKILL_DELETE_BODY_LIMIT = 4096
 
@@ -322,6 +323,32 @@ export function createApiHandler(ctx, config, remoteAccess, memoryVault) {
         const body = await readJson(req, MEMORY_BODY_LIMIT)
         if (body.confirm !== true) return sendFailure(res, 400, 'memory/invalid', 'confirm must be true.')
         sendJson(res, 200, memoryVault.clear())
+        return
+      }
+      if (pathname === `${PREFIX}/memory/entry`) {
+        if (featureDisabled(res, config, 'memoryVault')) return
+        if (memoryVault === undefined) return sendFailure(res, 503, 'memory/unavailable', 'The memory vault is unavailable.')
+        if (req.method === 'GET') {
+          sendJson(res, 200, { entry: memoryVault.getEntry(url.searchParams.get('id')) })
+          return
+        }
+        if (req.method === 'POST') {
+          if (!isJson(req)) return sendFailure(res, 415, 'request/content-type', 'Use application/json.')
+          const body = await readJson(req, MEMORY_ENTRY_BODY_LIMIT)
+          const saved = memoryVault.updateEntry(body)
+          sendJson(res, 200, { entry: memoryVault.getEntry(saved.id) })
+          return
+        }
+        return methodNotAllowed(res, 'GET, POST')
+      }
+      if (pathname === `${PREFIX}/memory/delete`) {
+        if (featureDisabled(res, config, 'memoryVault')) return
+        if (req.method !== 'POST') return methodNotAllowed(res, 'POST')
+        if (memoryVault === undefined) return sendFailure(res, 503, 'memory/unavailable', 'The memory vault is unavailable.')
+        if (!isJson(req)) return sendFailure(res, 415, 'request/content-type', 'Use application/json.')
+        const body = await readJson(req, MEMORY_BODY_LIMIT)
+        memoryVault.deleteEntry(body.id)
+        sendJson(res, 200, memoryVault.state())
         return
       }
       if (pathname === `${PREFIX}/remote/status`) {
