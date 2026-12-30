@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "DSH Plus",
-    "description": "Owner tools for DeepSeek Harness Desktop: remote access, session deletion, global instruction editing, a DSH-home skill catalog, subagent roles, and self-contained HTML diagrams. Feature switches are in Settings → DSH Plus.",
+    "description": "Owner tools for DeepSeek Harness Desktop: remote access, session deletion, global instruction editing, a DSH-home skill editor, subagent roles with per-role tool restrictions, and self-contained HTML diagrams. Feature switches are in Settings → DSH Plus.",
     "detail": "docs/DETAIL.md"
   }
 }

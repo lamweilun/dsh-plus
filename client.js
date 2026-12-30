@@ -43,7 +43,7 @@ window.__ModuleLoader__.load({
           },
           skillCatalog: {
             name: 'Skill catalog',
-            description: 'Show the skills in the DSH-home skills folder.',
+            description: 'Create, edit, and delete skills in the DSH-home skills folder.',
           },
           subagentRoles: {
             name: 'Subagent roles',
@@ -80,17 +80,42 @@ window.__ModuleLoader__.load({
       },
       skills: {
         title: 'Skill catalog',
-        description: 'Skills found in the DSH home skills folder. Other skill roots, including project, shared agents, custom, and bundled roots, are not shown.',
+        description: 'Create, edit, and delete skills in the DSH home skills folder. Other skill roots, including project, shared agents, custom, and bundled roots, are not shown.',
         folder: 'Folder',
         empty: 'No valid skills found in this folder.',
-        missing: 'The DSH home skills folder does not exist.',
+        missing: 'The DSH home skills folder does not exist. Creating a skill makes it.',
         failed: 'The skill catalog could not be loaded.',
-        readOnly: 'Read-only',
+        newSkill: 'New skill',
+        edit: 'Edit',
+        editTitle: 'Edit skill · {name}',
+        newTitle: 'New skill',
+        formFolder: 'folder',
+        formFile: 'file',
+        name: 'Skill name',
+        nameHint: 'Lower-case letters, digits, and single hyphens, for example my-skill.',
+        descriptionLabel: 'Description',
+        bodyLabel: 'Instructions',
+        contentLabel: 'SKILL.md content',
+        bytes: '{bytes} / {limit} bytes',
+        sizeLimit: 'Maximum skill file size: {bytes} bytes.',
+        save: 'Save',
+        saving: 'Saving…',
+        reload: 'Reload',
+        saved: 'Saved.',
+        deleted: 'Skill deleted.',
+        keepFolder: 'Skill deleted. The skill folder was kept.',
+        delete: 'Delete…',
+        deleting: 'Deleting…',
+        loadFailed: 'The skill could not be loaded.',
+        unsaved: 'Unsaved changes. Save or reload before switching skills.',
+        deleteTitle: 'Delete skill?',
+        deleteBody: 'This permanently deletes “{name}” by removing its skill file. The skill folder is removed only when it is empty. This cannot be undone.',
+        deleteConfirm: 'Delete skill',
       },
       roles: {
         title: 'Subagent roles',
-        description: 'Define named subagents the assistant can choose when it delegates work. Each role fixes an agent preset (prompt, tools, and skills), an LLM provider, a model, and a reasoning effort. The assistant chooses the role; there is no manual role picker.',
-        liveNote: 'Changes apply after Save. Subagents already running keep the composition they were created with. Disabled roles are not offered to the assistant.',
+        description: 'Define named subagents the assistant can choose when it delegates work. Each role fixes an agent preset (prompt, tools, and skills), an LLM provider, a model, a reasoning effort, and which tools the role may use. The assistant chooses the role; there is no manual role picker.',
+        liveNote: 'Changes apply after Save. Subagents already running keep the composition they were created with. Resumed role subagents use the role’s current denied tools. Disabled roles are not offered to the assistant.',
         add: 'Add role',
         empty: 'No roles configured.',
         newRole: 'New role',
@@ -119,6 +144,16 @@ window.__ModuleLoader__.load({
         selectPreset: 'Select a preset',
         selectProvider: 'Select a provider',
         selectModel: 'Select a model',
+        toolsLabel: 'Tools this role may use',
+        toolsHint: 'Uncheck a tool to deny it to this role’s subagents. A tool added to the preset later stays allowed unless you deny it.',
+        toolsLoading: 'Loading tools…',
+        toolsFailed: 'The tools for this preset could not be listed. You can still add tool names below.',
+        toolsRetry: 'Try again',
+        toolUnlisted: 'not listed for this preset',
+        addToolPlaceholder: 'Add a tool name to deny',
+        addTool: 'Add',
+        toolInvalid: 'Use a plain tool name. run_code cannot be denied.',
+        toolsLimit: 'A role can deny at most 100 tools.',
       },
       remote: {
         title: 'Remote access',
@@ -216,6 +251,7 @@ window.__ModuleLoader__.load({
     const DIAGRAM_MIN_HEIGHT = 80
     const DIAGRAM_MAX_HEIGHT = 1200
     const DIAGRAM_MAX_PASSES = 5
+    const MAX_DENY_TOOLS = 100
     const DIAGRAM_CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; media-src data:; script-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"
 
     function diagramHeight(meta) {
@@ -381,6 +417,8 @@ window.__ModuleLoader__.load({
 .dsh-plus-item:first-child{border-top:0;padding-top:0}
 .dsh-plus-item:last-child{padding-bottom:0}
 .dsh-plus-item-name{margin:0;font-size:14px;font-weight:500}
+.dsh-plus-item--editing{gap:12px;border-radius:8px;background:var(--dsw-alias-bg-base);padding:12px}
+.dsh-plus-list .dsh-plus-item--editing{border-top-color:transparent;padding-top:12px}
 .dsh-plus-empty{margin:0;font-size:14px;line-height:22px;color:var(--dsw-alias-label-secondary)}
 .dsh-plus-role{border:0.5px solid var(--dsw-alias-border-l1);border-radius:12px;background:var(--dsw-alias-bg-layer-1);padding:16px;display:flex;flex-direction:column;gap:12px}
 .dsh-plus-role-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
@@ -417,6 +455,13 @@ window.__ModuleLoader__.load({
 .dsh-plus-dialog{width:min(460px,100%);box-sizing:border-box;border:0.5px solid var(--dsw-alias-border-l2);border-radius:14px;background:var(--dsw-alias-bg-overlay);color:var(--dsw-alias-label-primary);padding:20px;display:flex;flex-direction:column;gap:14px}
 .dsh-plus-dialog-title{margin:0;font-size:16px;font-weight:500;line-height:24px}
 .dsh-plus-dialog-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px}
+.dsh-plus-item-row{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.dsh-plus-item-main{display:flex;flex-direction:column;gap:4px;min-width:0}
+.dsh-plus-tools{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px 12px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-base);padding:10px 12px;max-height:220px;overflow:auto}
+.dsh-plus-tools .dsh-plus-check{font-size:13px;line-height:20px;min-width:0}
+.dsh-plus-tool-input{box-sizing:border-box;border:0.5px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);padding:6px 8px;font:inherit;min-width:0;flex:1 1 180px;max-width:260px}
+.dsh-plus-tool-add{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.dsh-plus-tool-add .dsh-plus-button{align-self:center}
 `
 
     function requestError(code, message, status) {
@@ -508,6 +553,44 @@ window.__ModuleLoader__.load({
         return () => { generation.current += 1 }
       }, [reload])
       return { state, reload }
+    }
+
+    function useDialogFocus(dialogRef, cancelRef, open, onCancel) {
+      const onCancelRef = useRef(onCancel)
+      onCancelRef.current = onCancel
+      useEffect(() => {
+        if (!open) return undefined
+        const previous = document.activeElement
+        const timer = window.setTimeout(() => { cancelRef.current?.focus() }, 0)
+        const onKeyDown = event => {
+          if (event.key === 'Escape') {
+            event.preventDefault()
+            event.stopPropagation()
+            onCancelRef.current()
+            return
+          }
+          if (event.key !== 'Tab') return
+          const dialog = dialogRef.current
+          if (dialog === null) return
+          const focusable = [...dialog.querySelectorAll('button:not([disabled])')]
+          if (focusable.length === 0) return
+          const first = focusable[0]
+          const last = focusable[focusable.length - 1]
+          if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+            event.preventDefault()
+            last.focus()
+          } else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+            event.preventDefault()
+            first.focus()
+          }
+        }
+        document.addEventListener('keydown', onKeyDown, true)
+        return () => {
+          window.clearTimeout(timer)
+          document.removeEventListener('keydown', onKeyDown, true)
+          if (previous instanceof HTMLElement) previous.focus()
+        }
+      }, [open])
     }
 
     function Styles() {
@@ -623,17 +706,342 @@ window.__ModuleLoader__.load({
               ]))
     }
 
+    function ConfirmDialog({ title, body, confirmLabel, cancelLabel, danger, busy, onCancel, onConfirm }) {
+      const dialogRef = useRef(null)
+      const cancelRef = useRef(null)
+      useDialogFocus(dialogRef, cancelRef, true, onCancel)
+      return h('div', { className: 'dsh-plus-overlay', role: 'presentation' },
+        h('div', {
+          ref: dialogRef,
+          className: 'dsh-plus-dialog',
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-labelledby': 'dsh-plus-confirm-title',
+          'aria-busy': busy ? 'true' : undefined,
+        },
+        h('h2', { id: 'dsh-plus-confirm-title', className: 'dsh-plus-dialog-title' }, title),
+        h('p', { className: 'dsh-plus-text' }, body),
+        h('div', { className: 'dsh-plus-dialog-actions' },
+          h('button', {
+            ref: cancelRef,
+            type: 'button',
+            className: 'dsh-plus-button',
+            disabled: busy,
+            onClick: onCancel,
+          }, cancelLabel),
+          h('button', {
+            type: 'button',
+            className: danger ? 'dsh-plus-button dsh-plus-button--danger' : 'dsh-plus-button dsh-plus-button--primary',
+            disabled: busy,
+            onClick: onConfirm,
+          }, confirmLabel))))
+    }
+
     function SkillSection({ t }) {
       const load = useCallback(() => api('/skills'), [])
       const { state, reload } = useLoader(load)
-      const data = state.phase === 'ready' ? state.data : null
-      const rows = data === null || !data.exists || data.skills.length === 0
-        ? null
-        : h('ul', { className: 'dsh-plus-list' },
-          data.skills.map(skill => h('li', { key: skill.path, className: 'dsh-plus-item' },
-            h('h3', { className: 'dsh-plus-item-name' }, skill.name),
-            h('p', { className: 'dsh-plus-text' }, skill.description),
-            h('span', { className: 'dsh-plus-path' }, skill.path))))
+      const data = state.data
+      const skillLimit = data?.limits?.skillBytes ?? 0
+      const [mode, setMode] = useState('idle')
+      const [skillKey, setSkillKey] = useState(null)
+      const [skill, setSkill] = useState(null)
+      const [draft, setDraft] = useState('')
+      const [createName, setCreateName] = useState('')
+      const [createDescription, setCreateDescription] = useState('')
+      const [createBody, setCreateBody] = useState('')
+      const [busy, setBusy] = useState(null)
+      const [failure, setFailure] = useState(null)
+      const [note, setNote] = useState(null)
+      const [confirming, setConfirming] = useState(false)
+      const generation = useRef(0)
+
+      useEffect(() => () => { generation.current += 1 }, [])
+
+      const editDirty = mode === 'edit' && skill !== null && draft !== skill.content
+      const createDirty = mode === 'create'
+        && (createName !== '' || createDescription !== '' || createBody !== '')
+      const dirty = editDirty || createDirty
+
+      const resetEditor = useCallback(nextMode => {
+        generation.current += 1
+        setMode(nextMode)
+        setSkillKey(null)
+        setSkill(null)
+        setDraft('')
+        setCreateName('')
+        setCreateDescription('')
+        setCreateBody('')
+        setBusy(null)
+        setFailure(null)
+        setNote(null)
+        setConfirming(false)
+      }, [])
+      const closeEditor = useCallback(() => { resetEditor('idle') }, [resetEditor])
+
+      const openSkill = useCallback(async key => {
+        resetEditor('edit')
+        const id = generation.current
+        setSkillKey(key)
+        setBusy('load')
+        try {
+          const loaded = await api(`/skill?key=${encodeURIComponent(key)}`)
+          if (generation.current !== id) return
+          if (typeof loaded?.content !== 'string') {
+            throw requestError('skill/invalid', 'The Host returned an invalid skill.', 0)
+          }
+          setSkill(loaded)
+          setDraft(loaded.content)
+        } catch (error) {
+          if (generation.current === id) setFailure(error)
+        } finally {
+          if (generation.current === id) setBusy(null)
+        }
+      }, [resetEditor])
+
+      const startCreate = () => { resetEditor('create') }
+
+      const create = async () => {
+        if (busy !== null) return
+        const name = createName.trim()
+        const description = createDescription.trim()
+        if (name.length === 0 || description.length === 0) return
+        setBusy('save')
+        setFailure(null)
+        setNote(null)
+        try {
+          const result = await api('/skill', {
+            method: 'POST',
+            body: { name, description, body: createBody },
+          })
+          if (typeof result?.skill?.content !== 'string') {
+            throw requestError('skill/invalid', 'The Host returned an invalid skill.', 0)
+          }
+          setMode('edit')
+          setSkillKey(result.skill.key)
+          setSkill(result.skill)
+          setDraft(result.skill.content)
+          setCreateName('')
+          setCreateDescription('')
+          setCreateBody('')
+          setNote(t('skills.saved'))
+          void reload()
+        } catch (error) {
+          setFailure(error)
+        } finally {
+          setBusy(null)
+        }
+      }
+
+      const save = async () => {
+        if (busy !== null || skill === null || !editDirty) return
+        setBusy('save')
+        setFailure(null)
+        setNote(null)
+        try {
+          const result = await api('/skill', {
+            method: 'POST',
+            body: { key: skill.key, content: draft, digest: skill.digest },
+          })
+          if (typeof result?.skill?.content !== 'string') {
+            throw requestError('skill/invalid', 'The Host returned an invalid skill.', 0)
+          }
+          setSkill(result.skill)
+          setDraft(result.skill.content)
+          setNote(t('skills.saved'))
+          void reload()
+        } catch (error) {
+          setFailure(error)
+        } finally {
+          setBusy(null)
+        }
+      }
+
+      const remove = async () => {
+        if (busy !== null || skill === null) return
+        setBusy('delete')
+        setFailure(null)
+        setNote(null)
+        try {
+          const result = await api('/skill/delete', {
+            method: 'POST',
+            body: { key: skill.key, digest: skill.digest },
+          })
+          resetEditor('idle')
+          setNote(result?.directoryKept ? t('skills.keepFolder') : t('skills.deleted'))
+          void reload()
+        } catch (error) {
+          setConfirming(false)
+          setFailure(error)
+        } finally {
+          setBusy(null)
+        }
+      }
+
+      const buildList = () => {
+        const rows = data === null
+          ? []
+          : data.skills.map(item => {
+            const editing = mode === 'edit' && skillKey === item.key
+            return h('li', {
+              key: item.key ?? item.path,
+              className: editing ? 'dsh-plus-item dsh-plus-item--editing' : 'dsh-plus-item',
+            }, editing
+              ? editor
+              : h('div', { className: 'dsh-plus-item-row' },
+                h('div', { className: 'dsh-plus-item-main' },
+                  h('h3', { className: 'dsh-plus-item-name' }, item.name),
+                  h('p', { className: 'dsh-plus-text' }, item.description),
+                  h('span', { className: 'dsh-plus-path' }, item.path)),
+                h('button', {
+                  type: 'button',
+                  className: 'dsh-plus-button',
+                  disabled: dirty || busy !== null,
+                  onClick: () => { void openSkill(item.key) },
+                }, t('skills.edit'))))
+          })
+        const children = [
+          ...mode === 'create'
+            ? [h('li', { key: '__create', className: 'dsh-plus-item dsh-plus-item--editing' }, editor)]
+            : [],
+          ...mode === 'edit' && data !== null && !data.skills.some(item => item.key === skillKey)
+            ? [h('li', { key: '__editing', className: 'dsh-plus-item dsh-plus-item--editing' }, editor)]
+            : [],
+          ...rows,
+        ]
+        return children.length === 0
+          ? null
+          : h('ul', { className: 'dsh-plus-list' }, children)
+      }
+
+      const editingName = skill?.name
+        ?? data?.skills.find(item => item.key === skillKey)?.name
+        ?? skillKey
+        ?? ''
+
+      let editor = null
+      if (mode === 'create') {
+        editor = [
+          h('h3', { key: 'title', className: 'dsh-plus-item-name' }, t('skills.newTitle')),
+          h('label', { key: 'name', className: 'dsh-plus-field' },
+            h('span', { className: 'dsh-plus-label' }, t('skills.name')),
+            h('input', {
+              type: 'text',
+              className: 'dsh-plus-select',
+              value: createName,
+              disabled: busy !== null,
+              placeholder: 'my-skill',
+              onChange: event => { setCreateName(event.target.value); setNote(null); setFailure(null) },
+            }),
+            h('span', { className: 'dsh-plus-label' }, t('skills.nameHint'))),
+          h('label', { key: 'description', className: 'dsh-plus-field' },
+            h('span', { className: 'dsh-plus-label' }, t('skills.descriptionLabel')),
+            h('input', {
+              type: 'text',
+              className: 'dsh-plus-select',
+              value: createDescription,
+              disabled: busy !== null,
+              onChange: event => { setCreateDescription(event.target.value); setNote(null); setFailure(null) },
+            })),
+          h('label', { key: 'body', className: 'dsh-plus-field' },
+            h('span', { className: 'dsh-plus-label' }, t('skills.bodyLabel')),
+            h('textarea', {
+              className: 'dsh-plus-textarea',
+              value: createBody,
+              disabled: busy !== null,
+              spellCheck: false,
+              onChange: event => { setCreateBody(event.target.value); setNote(null); setFailure(null) },
+            })),
+          h('div', { key: 'actions', className: 'dsh-plus-actions' },
+            h('button', {
+              type: 'button',
+              className: 'dsh-plus-button dsh-plus-button--primary',
+              disabled: busy !== null || createName.trim().length === 0 || createDescription.trim().length === 0,
+              onClick: () => { void create() },
+            }, busy === 'save' ? t('skills.saving') : t('skills.save')),
+            h('button', {
+              type: 'button',
+              className: 'dsh-plus-button',
+              disabled: busy !== null,
+              onClick: closeEditor,
+            }, t('common.cancel')),
+            h('span', { className: 'dsh-plus-label' }, t('skills.sizeLimit', { bytes: skillLimit }))),
+          failure === null ? null : h(ErrorNotice, { key: 'failure', message: failure.message }),
+        ]
+      } else if (mode === 'edit') {
+        editor = (
+          skill === null
+            ? [
+              h('h3', { key: 'title', className: 'dsh-plus-item-name' }, t('skills.editTitle', { name: editingName })),
+              busy === 'load'
+                ? h('p', { key: 'loading', className: 'dsh-plus-text' }, t('common.loading'))
+                : h('div', { key: 'failed' },
+                  h(ErrorNotice, { message: failure?.message ?? t('skills.loadFailed') }),
+                  h('div', { className: 'dsh-plus-actions' },
+                    h('button', {
+                      type: 'button',
+                      className: 'dsh-plus-button',
+                      disabled: busy !== null || skillKey === null,
+                      onClick: () => { if (skillKey !== null) void openSkill(skillKey) },
+                    }, t('common.retry')),
+                    h('button', {
+                      type: 'button',
+                      className: 'dsh-plus-button',
+                      disabled: busy !== null,
+                      onClick: closeEditor,
+                    }, t('common.close')))),
+            ]
+            : [
+              h('div', { key: 'head', className: 'dsh-plus-item-row' },
+                h('h3', { key: 'title', className: 'dsh-plus-item-name' }, t('skills.editTitle', { name: skill.name })),
+                h('span', { key: 'meta', className: 'dsh-plus-role-id' }, `${skill.form === 'directory' ? t('skills.formFolder') : t('skills.formFile')} · ${skill.key}`)),
+              h('span', { key: 'path', className: 'dsh-plus-path' }, skill.path),
+              h('label', { key: 'content', className: 'dsh-plus-field' },
+                h('span', { className: 'dsh-plus-label' }, t('skills.contentLabel')),
+                h('textarea', {
+                  className: 'dsh-plus-textarea',
+                  value: draft,
+                  disabled: busy !== null,
+                  spellCheck: false,
+                  onChange: event => { setDraft(event.target.value); setNote(null); setFailure(null) },
+                })),
+              h('div', { key: 'meta-row', className: 'dsh-plus-actions' },
+                h('span', { className: 'dsh-plus-label' }, t('skills.bytes', {
+                  bytes: new TextEncoder().encode(draft).length,
+                  limit: skillLimit,
+                })),
+                h('span', { className: 'dsh-plus-label' }, t('skills.sizeLimit', { bytes: skillLimit }))),
+              dirty ? h('p', { key: 'unsaved', className: 'dsh-plus-notice' }, t('skills.unsaved')) : null,
+              h('div', { key: 'actions', className: 'dsh-plus-actions' },
+                h('button', {
+                  type: 'button',
+                  className: 'dsh-plus-button dsh-plus-button--primary',
+                  disabled: busy !== null || !editDirty,
+                  onClick: () => { void save() },
+                }, busy === 'save' ? t('skills.saving') : t('skills.save')),
+                h('button', {
+                  type: 'button',
+                  className: 'dsh-plus-button',
+                  disabled: busy !== null,
+                  onClick: () => { void openSkill(skill.key) },
+                }, t('skills.reload')),
+                h('button', {
+                  type: 'button',
+                  className: 'dsh-plus-button dsh-plus-button--danger',
+                  disabled: busy !== null,
+                  onClick: () => { setConfirming(true); setFailure(null); setNote(null) },
+                }, t('skills.delete')),
+                h('button', {
+                  type: 'button',
+                  className: 'dsh-plus-button',
+                  disabled: busy !== null || dirty,
+                  onClick: closeEditor,
+                }, t('common.close'))),
+              failure === null ? null : h(ErrorNotice, { key: 'failure', message: failure.message }),
+            ])
+      }
+
+      const list = buildList()
+
       return h('div', { className: 'dsh-plus-section' },
         h(Styles),
         h('h2', { className: 'dsh-plus-heading' }, t('skills.title')),
@@ -647,17 +1055,41 @@ window.__ModuleLoader__.load({
             data === null
               ? h('p', { className: 'dsh-plus-text' }, t('common.loading'))
               : [
-                h('div', { key: 'root', className: 'dsh-plus-meta' },
-                  h('span', { className: 'dsh-plus-label' }, t('skills.folder')),
-                  h('span', { className: 'dsh-plus-path' }, data.root)),
-                h('span', { key: 'count', className: 'dsh-plus-label' },
-                  `${t('common.count', { count: data.skills.length })} · ${t('skills.readOnly')}`),
-                !data.exists
+                h('div', { key: 'bar', className: 'dsh-plus-item-row' },
+                  h('div', { key: 'meta', className: 'dsh-plus-meta' },
+                    h('span', { className: 'dsh-plus-label' }, t('skills.folder')),
+                    h('span', { className: 'dsh-plus-path' }, data.root)),
+                  h('button', {
+                    type: 'button',
+                    className: 'dsh-plus-button dsh-plus-button--primary',
+                    disabled: dirty || busy !== null || mode !== 'idle',
+                    onClick: startCreate,
+                  }, t('skills.newSkill'))),
+                h('span', { key: 'count', className: 'dsh-plus-label' }, t('common.count', { count: data.skills.length })),
+                note === null ? null : h('p', { key: 'note', className: 'dsh-plus-success', role: 'status' }, note),
+                !data.exists && list === null
                   ? h('p', { key: 'missing', className: 'dsh-plus-empty' }, t('skills.missing'))
-                  : data.skills.length === 0
+                  : data.exists && data.skills.length === 0 && list === null
                     ? h('p', { key: 'empty', className: 'dsh-plus-empty' }, t('skills.empty'))
-                    : h('div', { key: 'rows' }, rows),
-              ]))
+                    : null,
+                list === null
+                  ? null
+                  : h('div', { key: 'rows' },
+                    !data.exists ? h('p', { key: 'missing', className: 'dsh-plus-empty' }, t('skills.missing')) : null,
+                    list),
+              ]),
+        confirming && skill !== null
+          ? h(ConfirmDialog, {
+            title: t('skills.deleteTitle'),
+            body: t('skills.deleteBody', { name: skill.name }),
+            confirmLabel: busy === 'delete' ? t('skills.deleting') : t('skills.deleteConfirm'),
+            cancelLabel: t('common.cancel'),
+            danger: true,
+            busy: busy !== null,
+            onCancel: () => { if (busy === null) setConfirming(false) },
+            onConfirm: () => { void remove() },
+          })
+          : null)
     }
 
     function rolePayload(role) {
@@ -669,6 +1101,7 @@ window.__ModuleLoader__.load({
         agentPreset: role.agentPreset,
         provider: role.provider,
         model: role.model,
+        denyTools: Array.isArray(role.denyTools) ? role.denyTools : [],
       }
       if (typeof role.reasoningEffort === 'string' && role.reasoningEffort.length > 0) {
         payload.reasoningEffort = role.reasoningEffort
@@ -688,7 +1121,7 @@ window.__ModuleLoader__.load({
       return choices
     }
 
-    function RoleCard({ role, options, t, saving, onChange, onRemove }) {
+    function RoleCard({ role, options, t, saving, toolsState, loadTools, onChange, onRemove }) {
       const [efforts, setEfforts] = useState({ phase: 'idle', data: null, error: null })
       useEffect(() => {
         if (!role.provider || !role.model) {
@@ -706,6 +1139,51 @@ window.__ModuleLoader__.load({
           })
         return () => { cancelled = true }
       }, [role.provider, role.model])
+
+      const [toolDraft, setToolDraft] = useState('')
+      const [toolFailure, setToolFailure] = useState(null)
+      useEffect(() => {
+        setToolDraft('')
+        setToolFailure(null)
+        loadTools(role.agentPreset)
+      }, [role.agentPreset, loadTools])
+
+      const tools = toolsState ?? { phase: 'loading', data: null, error: null }
+      const denyTools = Array.isArray(role.denyTools) ? role.denyTools : []
+      const listedTools = tools.phase === 'ready'
+        && tools.data?.preset === role.agentPreset
+        && Array.isArray(tools.data?.tools)
+        ? tools.data.tools
+        : []
+      const knownTools = [...new Set([...listedTools, ...denyTools])]
+      const setDeniedTools = next => { onChange({ ...role, denyTools: next }) }
+      const toggleTool = (name, allowed) => {
+        if (allowed) {
+          setDeniedTools(denyTools.filter(value => value !== name))
+        } else if (!denyTools.includes(name)) {
+          if (denyTools.length >= MAX_DENY_TOOLS) {
+            setToolFailure(t('roles.toolsLimit'))
+            return
+          }
+          setToolFailure(null)
+          setDeniedTools([...denyTools, name])
+        }
+      }
+      const addTool = () => {
+        const name = toolDraft.trim()
+        if (name.length === 0) return
+        if (name.length > 128 || /[\s\u0000-\u001f\u007f]/.test(name) || name === 'run_code') {
+          setToolFailure(t('roles.toolInvalid'))
+          return
+        }
+        if (!denyTools.includes(name) && denyTools.length >= MAX_DENY_TOOLS) {
+          setToolFailure(t('roles.toolsLimit'))
+          return
+        }
+        setToolDraft('')
+        setToolFailure(null)
+        if (!denyTools.includes(name)) setDeniedTools([...denyTools, name])
+      }
 
       const suffix = role._key
       const fieldId = part => `dsh-plus-role-${suffix}-${part}`
@@ -834,6 +1312,53 @@ window.__ModuleLoader__.load({
               : efforts.phase === 'error'
                 ? h('span', { className: 'dsh-plus-error', role: 'alert' }, t('roles.effortFailed'))
                 : null)),
+        h('div', { className: 'dsh-plus-field' },
+          h('span', { className: 'dsh-plus-label' }, t('roles.toolsLabel')),
+          h('p', { className: 'dsh-plus-text' }, t('roles.toolsHint')),
+          tools.phase === 'loading'
+            ? h('p', { className: 'dsh-plus-label' }, t('roles.toolsLoading'))
+            : null,
+          tools.phase === 'error'
+            ? h('div', { className: 'dsh-plus-notice' },
+              h('p', { className: 'dsh-plus-text' },
+                tools.error?.message === undefined
+                  ? t('roles.toolsFailed')
+                  : `${t('roles.toolsFailed')} ${tools.error.message}`),
+              h('button', {
+                type: 'button',
+                className: 'dsh-plus-button',
+                onClick: () => { loadTools(role.agentPreset, true) },
+              }, t('roles.toolsRetry')))
+            : null,
+          knownTools.length === 0
+            ? null
+            : h('div', { className: 'dsh-plus-tools' },
+              knownTools.map(name => h('label', { key: name, className: 'dsh-plus-check' },
+                h('input', {
+                  type: 'checkbox',
+                  checked: !denyTools.includes(name),
+                  disabled: saving,
+                  onChange: event => { toggleTool(name, event.target.checked) },
+                }),
+                h('span', null, tools.phase === 'ready' && !listedTools.includes(name)
+                  ? `${name} (${t('roles.toolUnlisted')})`
+                  : name)))),
+          h('div', { className: 'dsh-plus-tool-add' },
+            h('input', {
+              type: 'text',
+              className: 'dsh-plus-tool-input',
+              placeholder: t('roles.addToolPlaceholder'),
+              value: toolDraft,
+              disabled: saving,
+              onChange: event => { setToolDraft(event.target.value); setToolFailure(null) },
+            }),
+            h('button', {
+              type: 'button',
+              className: 'dsh-plus-button',
+              disabled: saving || toolDraft.trim().length === 0,
+              onClick: addTool,
+            }, t('roles.addTool'))),
+          toolFailure === null ? null : h('p', { className: 'dsh-plus-error', role: 'alert' }, toolFailure)),
         h('label', { className: 'dsh-plus-check' },
           h('input', {
             type: 'checkbox',
@@ -853,6 +1378,42 @@ window.__ModuleLoader__.load({
       const [note, setNote] = useState(null)
       const [failure, setFailure] = useState(null)
       const nextKey = useRef(0)
+      const [toolsByPreset, setToolsByPreset] = useState({})
+      const toolsCache = useRef(new Map())
+      const toolsRequests = useRef(new Map())
+      const mounted = useRef(true)
+      useEffect(() => {
+        mounted.current = true
+        return () => { mounted.current = false }
+      }, [])
+      const loadPresetTools = useCallback((preset, force = false) => {
+        const key = typeof preset === 'string' ? preset : ''
+        if (key.length === 0) {
+          if (toolsCache.current.has('')) return
+          toolsCache.current.set('', { phase: 'ready', data: { preset: '', tools: [] }, error: null })
+          if (mounted.current) setToolsByPreset(Object.fromEntries(toolsCache.current))
+          return
+        }
+        if (!force && toolsCache.current.has(key)) return
+        if (toolsRequests.current.has(key)) return
+        const publish = value => {
+          toolsCache.current.set(key, value)
+          if (mounted.current) setToolsByPreset(Object.fromEntries(toolsCache.current))
+        }
+        publish({ phase: 'loading', data: null, error: null })
+        const request = api(`/subagent-roles?preset=${encodeURIComponent(key)}`)
+          .then(data => { publish({ phase: 'ready', data, error: null }) })
+          .catch(error => { publish({ phase: 'error', data: null, error }) })
+          .finally(() => { toolsRequests.current.delete(key) })
+        toolsRequests.current.set(key, request)
+      }, [])
+      const reloadRoles = () => {
+        toolsCache.current.clear()
+        setToolsByPreset({})
+        setNote(null)
+        setFailure(null)
+        void reload()
+      }
 
       useEffect(() => {
         if (state.phase !== 'ready' || state.data === null) return
@@ -881,6 +1442,7 @@ window.__ModuleLoader__.load({
             agentPreset: preset,
             provider,
             model,
+            denyTools: [],
           },
         ])
         setNote(null)
@@ -914,7 +1476,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'dsh-plus-card' },
             h(ErrorNotice, { message: state.error?.message ?? t('roles.failed') }),
             h('div', { className: 'dsh-plus-actions' },
-              h('button', { type: 'button', className: 'dsh-plus-button', onClick: () => { setNote(null); setFailure(null); void reload() } }, t('common.retry')))))
+              h('button', { type: 'button', className: 'dsh-plus-button', onClick: reloadRoles }, t('common.retry')))))
       }
       if (data === null) {
         return h('div', { className: 'dsh-plus-section' },
@@ -945,6 +1507,8 @@ window.__ModuleLoader__.load({
             options: data,
             t,
             saving,
+            toolsState: toolsByPreset[role.agentPreset],
+            loadTools: loadPresetTools,
             onChange: next => {
               setDraft(current => current.map(row => row._key === role._key ? next : row))
               setNote(null)
@@ -973,7 +1537,7 @@ window.__ModuleLoader__.load({
             type: 'button',
             className: 'dsh-plus-button',
             disabled: saving,
-            onClick: () => { setNote(null); setFailure(null); void reload() },
+            onClick: reloadRoles,
           }, t('roles.reload'))),
         note === null ? null : h('p', { className: 'dsh-plus-success', role: 'status' }, note),
         failure === null ? null : h(ErrorNotice, {
@@ -1689,39 +2253,7 @@ window.__ModuleLoader__.load({
           const dialogRef = useRef(null)
           const cancelRef = useRef(null)
           const open = state !== null
-          useEffect(() => {
-            if (!open) return
-            const previous = document.activeElement
-            const timer = window.setTimeout(() => { cancelRef.current?.focus() }, 0)
-            const onKeyDown = event => {
-              if (event.key === 'Escape') {
-                event.preventDefault()
-                event.stopPropagation()
-                closeDeleteDialog()
-                return
-              }
-              if (event.key !== 'Tab') return
-              const dialog = dialogRef.current
-              if (dialog === null) return
-              const focusable = [...dialog.querySelectorAll('button:not([disabled])')]
-              if (focusable.length === 0) return
-              const first = focusable[0]
-              const last = focusable[focusable.length - 1]
-              if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
-                event.preventDefault()
-                last.focus()
-              } else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
-                event.preventDefault()
-                first.focus()
-              }
-            }
-            document.addEventListener('keydown', onKeyDown, true)
-            return () => {
-              window.clearTimeout(timer)
-              document.removeEventListener('keydown', onKeyDown, true)
-              if (previous instanceof HTMLElement) previous.focus()
-            }
-          }, [open])
+          useDialogFocus(dialogRef, cancelRef, open, closeDeleteDialog)
 
           if (state === null) return null
           const refreshFailed = state.phase === 'deleted'

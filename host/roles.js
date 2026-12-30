@@ -5,8 +5,12 @@ const ROLE_NAME_MAX = 80
 const ROLE_DESCRIPTION_MAX = 2000
 const ROLE_FIELD_MAX = 256
 const MAX_ROLES = 50
+const MAX_DENY_TOOLS = 100
+const MAX_TOOL_NAME = 128
+const DENIED_TOOLS_TEXT_MAX = 240
 const ROLE_TOOL_NAME = 'subagent_role'
 const CHILD_NAME = /^[a-z][a-z0-9-]{0,31}$/
+const ROLE_LABEL_PATTERN = /\(dsh-plus role:([a-z0-9][a-z0-9-]{0,63})\)$/
 
 /** Error with a stable code and owner-facing message. */
 export class RolesError extends Error {
@@ -57,6 +61,53 @@ function configuredRoles(config) {
   return []
 }
 
+function denyToolNameProblem(name) {
+  if (name.length === 0) return 'A denied tool name cannot be empty.'
+  if (name.length > MAX_TOOL_NAME) return `A denied tool name may be at most ${MAX_TOOL_NAME} characters.`
+  if (/[\s\u0000-\u001f\u007f]/.test(name)) return 'A denied tool name cannot contain whitespace or control characters.'
+  if (name === 'run_code') return 'The run_code entry cannot be denied; deny the tools it would call instead.'
+  return undefined
+}
+
+function denyToolsOf(value) {
+  if (!Array.isArray(value)) return []
+  const seen = new Set()
+  const names = []
+  for (const entry of value) {
+    if (typeof entry !== 'string') continue
+    const name = entry.trim()
+    if (denyToolNameProblem(name) !== undefined || seen.has(name)) continue
+    seen.add(name)
+    names.push(name)
+    if (names.length >= MAX_DENY_TOOLS) break
+  }
+  return names
+}
+
+function validateDenyTools(value) {
+  if (value === undefined) return []
+  if (!Array.isArray(value)) {
+    throw new RolesError('roles/invalid', 'denyTools must be an array of tool names.')
+  }
+  if (value.length > MAX_DENY_TOOLS) {
+    throw new RolesError('roles/invalid', `At most ${MAX_DENY_TOOLS} denied tools are supported per role.`)
+  }
+  const denyTools = []
+  const seen = new Set()
+  for (const candidate of value) {
+    if (typeof candidate !== 'string') {
+      throw new RolesError('roles/invalid', 'Each denied tool must be a string.')
+    }
+    const toolName = candidate.trim()
+    const problem = denyToolNameProblem(toolName)
+    if (problem !== undefined) throw new RolesError('roles/invalid', problem)
+    if (seen.has(toolName)) continue
+    seen.add(toolName)
+    denyTools.push(toolName)
+  }
+  return denyTools
+}
+
 function enabledRoles(config) {
   return readRoles(config).filter(role =>
     role.enabled && role.agentPreset.length > 0 && role.provider.length > 0 && role.model.length > 0)
@@ -80,6 +131,7 @@ export function readRoles(config) {
     ...(typeof role.reasoningEffort === 'string' && role.reasoningEffort.length > 0
       ? { reasoningEffort: role.reasoningEffort }
       : {}),
+    denyTools: denyToolsOf(role.denyTools),
   }))
 }
 
@@ -148,6 +200,7 @@ async function validateRoles(ctx, rawRoles) {
     if (raw.reasoningEffort !== undefined && raw.reasoningEffort !== null && raw.reasoningEffort !== '') {
       reasoningEffort = requiredText(raw.reasoningEffort, 'Reasoning effort', ROLE_FIELD_MAX)
     }
+    const denyTools = validateDenyTools(raw.denyTools)
     let id
     if (raw.id !== undefined && raw.id !== null && raw.id !== '') {
       if (typeof raw.id !== 'string' || !ROLE_ID.test(raw.id)) {
@@ -166,6 +219,7 @@ async function validateRoles(ctx, rawRoles) {
       provider,
       model,
       ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+      denyTools,
     })
   }
   const usedIds = new Set(providedIds)
@@ -236,6 +290,43 @@ async function modelOptions(ctx) {
 }
 
 /**
+ * List the tool names a preset's scope offers.
+ * @param ctx - Host context.
+ * @param id - Agent preset id.
+ * @returns The preset id and its sorted tool names.
+ */
+async function presetTools(ctx, id) {
+  const agentPresets = ctx.get('agentPresets')
+  if (agentPresets === undefined) {
+    throw new RolesError('roles/unavailable', 'The agent preset registry is unavailable.', 503)
+  }
+  await validatePreset(agentPresets, id)
+  const tools = ctx.get('tools')
+  if (tools === undefined) {
+    throw new RolesError('roles/tools-unavailable', 'The tool registry is unavailable.', 503)
+  }
+  let lease
+  try {
+    lease = await agentPresets.acquireScope(id)
+    const names = new Set()
+    for (const tool of tools.getAll(lease.key)) {
+      if (tool.name !== 'run_code') names.add(tool.name)
+    }
+    return { preset: id, tools: [...names].sort((left, right) => left.localeCompare(right)) }
+  } catch (error) {
+    throw new RolesError('roles/tools-unavailable', `The preset tool list could not be read: ${errorMessage(error)}`, 503)
+  } finally {
+    if (lease !== undefined) {
+      try {
+        await lease[Symbol.asyncDispose]()
+      } catch {
+        // Releasing the preset lease is best effort.
+      }
+    }
+  }
+}
+
+/**
  * Serve the role editor or one model's valid efforts.
  * @param ctx - Host context.
  * @param config - Saved plugin configuration.
@@ -243,8 +334,18 @@ async function modelOptions(ctx) {
  * @returns Role rows and editor options, or model efforts.
  */
 export async function roleEditor(ctx, config, query) {
+  const preset = query.get('preset')
   const provider = query.get('provider')
   const model = query.get('model')
+  if (preset !== null) {
+    if (provider !== null || model !== null) {
+      throw new RolesError('roles/invalid', 'Ask for a preset tool list or model efforts, not both.')
+    }
+    if (preset.length === 0 || preset.length > ROLE_FIELD_MAX) {
+      throw new RolesError('roles/invalid', 'A preset id is required.')
+    }
+    return presetTools(ctx, preset)
+  }
   if (provider !== null || model !== null) {
     if (provider === null || provider.length === 0 || model === null || model.length === 0) {
       throw new RolesError('roles/invalid', 'provider and model are both required.')
@@ -296,7 +397,11 @@ export async function saveRoles(ctx, config, body) {
 function roleToolDescription(roles) {
   const lines = roles.map(role => {
     const description = role.description.length > 240 ? `${role.description.slice(0, 237)}...` : role.description
-    return `- ${role.id} — ${role.name}${description.length > 0 ? `: ${description}` : ''}`
+    const deniedText = role.denyTools.join(', ')
+    const denied = role.denyTools.length === 0
+      ? ''
+      : ` (denied tools: ${deniedText.length > DENIED_TOOLS_TEXT_MAX ? `${deniedText.slice(0, DENIED_TOOLS_TEXT_MAX - 3)}...` : deniedText})`
+    return `- ${role.id} — ${role.name}${description.length > 0 ? `: ${description}` : ''}${denied}`
   })
   return [
     'Delegate a self-contained task to one of the configured subagent roles.',
@@ -307,6 +412,16 @@ function roleToolDescription(roles) {
     'Enabled roles:',
     ...lines,
   ].join('\n')
+}
+
+function roleLabel(role) {
+  return `${role.name} (dsh-plus role:${role.id})`
+}
+
+function roleIdFromLabel(label) {
+  if (typeof label !== 'string') return undefined
+  const match = ROLE_LABEL_PATTERN.exec(label)
+  return match === null ? undefined : match[1]
 }
 
 function currentPreset(scope, agent) {
@@ -438,7 +553,7 @@ export function registerRoleTool(ctx, config) {
           const maxDepth = scope.subagents.resolveMaxDepth()
           const started = await scope.subagents.startActivation({
             provider: 'spawn',
-            label: role.name,
+            label: roleLabel(role),
             ...(args.name === undefined ? {} : { name: args.name }),
             prompt: [{ type: 'text', text: task }],
             parent,
@@ -460,6 +575,36 @@ export function registerRoleTool(ctx, config) {
     refresh = publish
 
     const restrictions = new Map()
+    const roleRestrictions = new Map()
+    const releaseRoleRestriction = agentId => {
+      const disposal = roleRestrictions.get(agentId)
+      if (disposal === undefined) return
+      roleRestrictions.delete(agentId)
+      try { disposal() } catch { /* the agent context already owns the mask */ }
+    }
+    const roleDenyTools = agent => {
+      if (agent.session.header.origin !== 'subagent') return undefined
+      const projections = scope.get('sessionProjections')
+      if (projections === undefined) return undefined
+      const snapshot = projections.getProjections(agent.session, ['subagent'])
+      const identity = snapshot?.values?.subagent
+      if (identity?.mode !== 'continuable') return undefined
+      const roleId = roleIdFromLabel(identity.label)
+      if (roleId === undefined) return undefined
+      const role = readRoles(config).find(candidate => candidate.id === roleId)
+      if (role === undefined || role.denyTools.length === 0) return undefined
+      return role.denyTools
+    }
+    // Role denials stay in force when the Subagent roles switch is off, so
+    // switching the feature off cannot widen an existing child's tools.
+    const applyRoleRestriction = agent => {
+      if (roleRestrictions.has(agent.id)) return
+      const deny = roleDenyTools(agent)
+      if (deny === undefined) return
+      const agentTools = agent.ctx.get('tools')
+      if (agentTools === undefined) return
+      roleRestrictions.set(agent.id, agentTools.restrict({ deny }))
+    }
     const hideInPreset = agent => {
       const preset = currentPreset(scope, agent)
       const hidden = preset === 'chat' || preset === 'minimal'
@@ -479,6 +624,11 @@ export function registerRoleTool(ctx, config) {
       } catch {
         // Visibility is best effort; execute() still refuses Chat and Minimal.
       }
+      try {
+        applyRoleRestriction(agent)
+      } catch (error) {
+        scope.logger?.warn?.('dsh-plus: applying role tool restrictions failed', error)
+      }
     }
     const syncAgents = () => {
       for (const agent of scope.get('agents')?.list() ?? []) syncAgent(agent)
@@ -491,6 +641,7 @@ export function registerRoleTool(ctx, config) {
         try { disposal() } catch { /* the agent context already owns the mask */ }
         restrictions.delete(agent.id)
       }
+      releaseRoleRestriction(agent.id)
     }, { global: true })
     scope.on('session/event', (session, event) => {
       if (event?.type !== 'agent-preset/selected') return
@@ -505,6 +656,7 @@ export function registerRoleTool(ctx, config) {
       }
       for (const disposal of restrictions.values()) disposal()
       restrictions.clear()
+      for (const agentId of [...roleRestrictions.keys()]) releaseRoleRestriction(agentId)
     }, 'dsh-plus: role tool lifecycle')
     publish()
   })

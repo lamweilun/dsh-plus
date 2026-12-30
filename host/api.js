@@ -1,4 +1,15 @@
-import { FilesError, MAX_INSTRUCTION_BYTES, SHIPPED_PROMPT_BUDGET_BYTES, listSkills, readInstructions, writeInstructions } from './files.js'
+import {
+  FilesError,
+  MAX_INSTRUCTION_BYTES,
+  SHIPPED_PROMPT_BUDGET_BYTES,
+  createSkill,
+  deleteSkill,
+  listSkills,
+  readInstructions,
+  readSkill,
+  saveSkill,
+  writeInstructions,
+} from './files.js'
 import { FEATURE_LABELS, FeaturesError, featureEnabled, saveFeatures } from './features.js'
 import { RemoteAccessError } from './remote.js'
 import { RolesError, roleEditor, saveRoles } from './roles.js'
@@ -10,6 +21,8 @@ const ROLE_BODY_LIMIT = 256 * 1024
 const REMOTE_BODY_LIMIT = 4096
 const QR_BODY_LIMIT = 16 * 1024
 const FEATURE_BODY_LIMIT = 4096
+const SKILL_BODY_LIMIT = 2 * 1024 * 1024
+const SKILL_DELETE_BODY_LIMIT = 4096
 
 class RouteError extends Error {
   constructor(code, message, status = 400) {
@@ -243,6 +256,38 @@ export function createApiHandler(ctx, config, remoteAccess) {
         if (featureDisabled(res, config, 'skillCatalog')) return
         if (req.method !== 'GET') return methodNotAllowed(res, 'GET')
         sendJson(res, 200, await listSkills())
+        return
+      }
+      if (pathname === `${PREFIX}/skill`) {
+        if (featureDisabled(res, config, 'skillCatalog')) return
+        if (req.method === 'GET') {
+          sendJson(res, 200, await readSkill(url.searchParams.get('key')))
+          return
+        }
+        if (req.method === 'POST') {
+          if (!isJson(req)) return sendFailure(res, 415, 'request/content-type', 'Use application/json.')
+          const body = await readJson(req, SKILL_BODY_LIMIT)
+          if (body.key !== undefined) {
+            if (body.name !== undefined || body.description !== undefined || body.body !== undefined) {
+              return sendFailure(res, 400, 'skill/invalid', 'Saving a skill takes a key, content, and digest.')
+            }
+            sendJson(res, 200, { skill: await saveSkill(body) })
+            return
+          }
+          if (body.content !== undefined || body.digest !== undefined) {
+            return sendFailure(res, 400, 'skill/invalid', 'Creating a skill takes a name, description, and body.')
+          }
+          sendJson(res, 200, { skill: await createSkill(body) })
+          return
+        }
+        return methodNotAllowed(res, 'GET, POST')
+      }
+      if (pathname === `${PREFIX}/skill/delete`) {
+        if (featureDisabled(res, config, 'skillCatalog')) return
+        if (req.method !== 'POST') return methodNotAllowed(res, 'POST')
+        if (!isJson(req)) return sendFailure(res, 415, 'request/content-type', 'Use application/json.')
+        const body = await readJson(req, SKILL_DELETE_BODY_LIMIT)
+        sendJson(res, 200, await deleteSkill(body))
         return
       }
       if (pathname === `${PREFIX}/subagent-roles`) {

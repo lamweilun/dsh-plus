@@ -9,13 +9,15 @@ Remote access is off by default.
 - **Remote access**: In **Settings → Remote access**, start a listener on one LAN or Tailscale address. Browser access uses DSH's existing Remote connection sign-in. The page can copy the access address, copy the login link, and show a one-use QR code. Tailscale is recommended. Plain LAN HTTP is unencrypted. One address is active at a time; switching addresses requires turning Remote access off and signing in again.
 - **Session delete**: In a session's context menu, choose **Delete session…**. It closes the session if it is open, stops running work, and deletes the session with its subagent sessions and linked side conversations. Ordinary forks remain. Deletion cannot be undone.
 - **Global behaviour**: In **Settings → Global behaviour**, read and edit `$DSH_HOME/AGENTS.md` (default `~/.dsh/AGENTS.md`). Saving checks the loaded digest, refuses a symbolic link, allows at most 1 MiB, and warns when the file exceeds DSH's 65,536-byte prompt budget. Only Standard, PTC, and Creator presets load this file; Chat and Minimal do not.
-- **Skill catalog**: In **Settings → Skill catalog**, see a read-only list of valid skills directly in `$DSH_HOME/skills` (default `~/.dsh/skills`). Other skill roots are not shown.
-- **Subagent roles**: In **Settings → Subagent roles**, define named subagents with a DSH agent preset, LLM provider, model, and reasoning effort. The assistant picks an enabled role through the `subagent_role` tool; the role fixes the provider, model, and effort. Role changes apply to new children, while running children keep their composition. Chat and Minimal do not expose the role tool. The generic `subagent` and `subagent_fork` tools remain.
+- **Skill catalog**: In **Settings → Skill catalog**, list, create, edit, and delete skills directly in `$DSH_HOME/skills` (default `~/.dsh/skills`). Other skill roots are not shown. Create makes a folder-form skill (`<name>/SKILL.md`); existing file-form skills (`<name>.md`) can be edited too. The list skips symbolic links and files over 256 KiB, and a skill file may be at most 256 KiB. Saving and deleting check the loaded digest, refuse symbolic links, and validate frontmatter; deleting re-checks the digest before removing the file and works even when the frontmatter is invalid. Deleting removes the skill file and removes its folder only when it is empty. Renaming through the editor is not supported.
+- **Subagent roles**: In **Settings → Subagent roles**, define named subagents with a DSH agent preset, LLM provider, model, reasoning effort, and the tools the role may use. The assistant picks an enabled role through the `subagent_role` tool; the role fixes the provider, model, and effort, and its children cannot use the denied tools. The tool description lists each role's denied tools. Role changes apply to new children, while running children keep their composition; a resumed role child gets the role's current denied tools, even if the role's agent preset changed after the child was created. A child gets a role's restrictions only when its durable label names that role. Chat and Minimal do not expose the role tool. The generic `subagent` and `subagent_fork` tools remain.
 - **Rich diagrams**: An assistant reply can include a fenced `html-diagram` block. After the reply settles, the block renders as a self-contained static HTML diagram in DSH Desktop and the web GUI; while the reply streams, it stays code. The assistant is told about the format while the feature is on in presets that receive the DSH prompt sections; Chat and Minimal do not. The renderer reparses and sanitizes until the document is stable; scripts, form submission, links, `href`/`xlink:href` references, HTML templates, SVG animation, and external resources are removed. A `height=<pixels>` field in the fence info string sets the frame height (80–1200, default 320). A block that is empty, over 256 KiB, or cannot be rendered stays code.
 
 ## Feature switches
 
 **Settings → DSH Plus** lists each feature with an on/off switch. All switches default to on. Turning a feature off hides its own settings page (or menu action), removes its assistant tool or model guidance, and makes its routes refuse requests. Turning it off does not delete its saved data, so turning it back on restores the feature. The DSH Plus page itself always stays visible. Turning Remote access off also stops any running listener.
+
+Turning Subagent roles off removes the `subagent_role` tool and its settings page. A role child session that already exists, or is resumed afterwards, still keeps its role's denied tools, so turning the feature off cannot widen an existing child's tools.
 
 ## Requirements
 
@@ -34,8 +36,8 @@ The new settings sections appear under **Settings**. The delete action appears i
 ## Configuration and data
 
 - **Global behaviour** edits `$DSH_HOME/AGENTS.md` (default `~/.dsh/AGENTS.md`). If the file does not exist, saving creates it.
-- **Skill catalog** reads `$DSH_HOME/skills` (default `~/.dsh/skills`).
-- **Subagent roles** are stored in the `dsh-plus` plugin configuration of the current profile. Use **Settings → Subagent roles** to change them.
+- **Skill catalog** edits files directly in `$DSH_HOME/skills` (default `~/.dsh/skills`).
+- **Subagent roles** are stored in the `dsh-plus` plugin configuration of the current profile. Each role record includes `denyTools`, the array of tool names its children may not use. Use **Settings → Subagent roles** to change them.
 - **Feature switches** are stored in the `features` field of the `dsh-plus` plugin configuration of the current profile. Use **Settings → DSH Plus** to change them.
 - **Rich diagrams** stores no diagram data. Its only saved value is the feature switch; the diagram comes from the reply itself.
 - **Remote access** is off by default. Use **Settings → Remote access** to enable it.
@@ -46,11 +48,14 @@ Remote access grants full owner access to the DSH profile. A signed-in remote br
 
 Prefer Tailscale. Plain LAN HTTP is unencrypted. Turning Remote access off closes the listener but does not revoke DSH browser cookies already issued; sign out devices from **Settings → Remote connection** in a remote browser.
 
+Skill editing is limited to entries directly under `$DSH_HOME/skills`: a folder whose `SKILL.md` holds the skill, or a top-level `<name>.md` file. Keys must be a single file name: no path separators, control characters, leading or trailing spaces, trailing dots, or `.system`. Writes are atomic, symbolic links are refused, and a stale loaded digest is rejected. Role tool restrictions are deny-only and apply to the role child's tool scope; they are not a security sandbox, because the parent can still spawn a generic subagent with its own tools.
+
 ## Limitations
 
 - Only Standard, PTC, and Creator sessions load the DSH-home `AGENTS.md` through their preset. Chat and Minimal do not.
-- The Skill catalog shows only the DSH-home skills folder, not project, shared agents, custom, or bundled skill roots.
-- Chat and Minimal do not expose the `subagent_role` tool. Role presets are ordinary DSH agent presets, not security sandboxes.
+- The Skill catalog edits only the DSH-home skills folder, not project, shared agents, custom, or bundled skill roots. Symbolic links and skill files over 256 KiB are not listed. A skill cannot be renamed through the editor; delete it and create a new one. Deleting a skill keeps its folder when other files remain in it.
+- Chat and Minimal do not expose the `subagent_role` tool. Role presets are ordinary DSH agent presets, not security sandboxes. Tool restrictions are deny-only; a tool added to the preset later stays allowed unless you deny it. Deleting a role removes its restrictions from children resumed afterwards, unless another role later reuses the same role id.
+- The role tool list comes from the selected preset's scope. Presets that expose only a program entry, such as some PTC setups, may list no tools; you can still type tool names to deny.
 - Rich diagrams render only in the Web GUI Chat flow: answers, reasoning, and compaction summaries. Other clients show the code block. Diagrams are static, with no JavaScript, form submission, links, or external resources, and the frame height is fixed by the `height` field.
 - Chat and Minimal presets use a complete persona prompt and do not receive the Rich diagrams instruction; a fence still renders if the model produces it.
 - Remote access is plain HTTP in this version. Pairing requests and device sign-out remain on DSH's Remote connection page in a remote browser.
@@ -65,8 +70,8 @@ See [docs/DETAIL.md](docs/DETAIL.md) for the full behavior and limits.
 - `host/api.js`: session delete, instructions, skills, roles, and Remote access HTTP routes.
 - `host/features.js`: feature switch defaults, validation, and saving.
 - `host/remote.js`: Remote access listener, proxy, and QR tickets.
-- `host/files.js`: `AGENTS.md` reads and writes and DSH-home skill discovery.
-- `host/roles.js`: role validation and storage, and the `subagent_role` tool.
+- `host/files.js`: `AGENTS.md` reads and writes, DSH-home skill discovery, and skill file edits.
+- `host/roles.js`: role validation and storage, preset tool listing, per-role tool restrictions, and the `subagent_role` tool.
 - `host/diagrams.js`: model guidance for the `html-diagram` fence.
 - `client.js`: the DSH Plus feature switches, Settings sections, Remote access UI, session delete menu and dialog, and the diagram fence layer.
 - `cordis.patch.yml`: bundle patch that inserts the Host plugin.
