@@ -2,6 +2,7 @@ import z from '@deepseek-ai/schemastery'
 import { createApiHandler } from './api.js'
 import { FEATURE_DEFAULTS, featureEnabled } from './features.js'
 import { createRemoteAccess } from './remote.js'
+import { registerDiagramGuidance } from './diagrams.js'
 import { registerRoleTool } from './roles.js'
 
 export const inject = ['webServer', 'connection', 'connection:authentication']
@@ -21,6 +22,7 @@ export function apply(ctx, config) {
   const saved = config ?? {}
   const remoteAccess = createRemoteAccess(ctx, () => featureEnabled(saved, 'remoteAccess'))
   const roleTools = registerRoleTool(ctx, saved)
+  registerDiagramGuidance(ctx, saved)
   let roleToolEnabled = featureEnabled(saved, 'subagentRoles')
   ctx.effect(() => ctx.on('loader/volatile-update', paths => {
     const featuresChanged = paths.some(path => path[0] === 'features')

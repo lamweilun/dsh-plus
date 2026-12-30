@@ -4,6 +4,7 @@ export const FEATURE_DEFAULTS = Object.freeze({
   globalBehaviour: true,
   skillCatalog: true,
   subagentRoles: true,
+  richDiagrams: true,
 })
 
 export const FEATURE_LABELS = Object.freeze({
@@ -12,6 +13,7 @@ export const FEATURE_LABELS = Object.freeze({
   globalBehaviour: 'global behaviour',
   skillCatalog: 'skill catalog',
   subagentRoles: 'subagent roles',
+  richDiagrams: 'rich diagrams',
 })
 
 const FEATURE_KEYS = Object.keys(FEATURE_DEFAULTS)

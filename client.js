@@ -6,7 +6,7 @@ window.__ModuleLoader__.load({
     const { useCallback, useEffect, useMemo, useRef, useState } = React
     const NS = 'dshPlus'
     const API = '/dsh-plus/api'
-    const FEATURE_KEYS = ['remoteAccess', 'sessionDelete', 'globalBehaviour', 'skillCatalog', 'subagentRoles']
+    const FEATURE_KEYS = ['remoteAccess', 'sessionDelete', 'globalBehaviour', 'skillCatalog', 'subagentRoles', 'richDiagrams']
 
     const en = {
       sections: {
@@ -49,7 +49,14 @@ window.__ModuleLoader__.load({
             name: 'Subagent roles',
             description: 'Offer the subagent_role tool for the configured roles.',
           },
+          richDiagrams: {
+            name: 'Rich diagrams',
+            description: 'Show self-contained HTML diagrams in assistant replies. The assistant writes an html-diagram block; DSH renders it as a static, script-free frame. Turning this off shows the block as code and removes the instruction.',
+          },
         },
+      },
+      diagrams: {
+        frameTitle: 'HTML diagram',
       },
       global: {
         title: 'Global behaviour',
@@ -203,6 +210,74 @@ window.__ModuleLoader__.load({
       return features
     }
 
+    const DIAGRAM_FENCE = 'html-diagram'
+    const DIAGRAM_MAX_BYTES = 256 * 1024
+    const DIAGRAM_DEFAULT_HEIGHT = 320
+    const DIAGRAM_MIN_HEIGHT = 80
+    const DIAGRAM_MAX_HEIGHT = 1200
+    const DIAGRAM_MAX_PASSES = 5
+    const DIAGRAM_CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; media-src data:; script-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"
+
+    function diagramHeight(meta) {
+      const match = typeof meta === 'string' ? /(?:^|\s)height\s*=\s*(\d+)/i.exec(meta) : null
+      if (match === null) return DIAGRAM_DEFAULT_HEIGHT
+      const value = Number(match[1])
+      if (!Number.isFinite(value)) return DIAGRAM_DEFAULT_HEIGHT
+      return Math.min(DIAGRAM_MAX_HEIGHT, Math.max(DIAGRAM_MIN_HEIGHT, value))
+    }
+
+    function diagramTooLarge(code) {
+      if (code.length > DIAGRAM_MAX_BYTES) return true
+      if (typeof TextEncoder !== 'function') return false
+      return new TextEncoder().encode(code).length > DIAGRAM_MAX_BYTES
+    }
+
+    function sanitizeDiagramDocument(parsed) {
+      for (const element of parsed.querySelectorAll('script, object, embed, iframe, frame, frameset, base, link, meta, template, noscript, set, animate, animateColor, animateMotion, animateTransform, discard, mpath')) {
+        element.remove()
+      }
+      for (const element of parsed.querySelectorAll('*')) {
+        for (const attribute of [...element.attributes]) {
+          const name = attribute.name.toLowerCase()
+          const value = attribute.value.trim().toLowerCase()
+          if (name.startsWith('on') || name === 'srcdoc' || name === 'srcset' || name === 'poster' || name === 'action' || name === 'formaction' || name === 'href' || name === 'xlink:href') {
+            element.removeAttribute(attribute.name)
+          } else if (name === 'src' && !value.startsWith('data:')) {
+            element.removeAttribute(attribute.name)
+          }
+        }
+      }
+    }
+
+    function buildDiagramDocument(code) {
+      if (typeof code !== 'string' || diagramTooLarge(code) || !/\S/.test(code)) return null
+      if (typeof DOMParser !== 'function') return null
+      try {
+        let html = code
+        for (let pass = 0; pass < DIAGRAM_MAX_PASSES; pass++) {
+          const parsed = new DOMParser().parseFromString(`<!doctype html>${html}`, 'text/html')
+          if (parsed.documentElement === null || parsed.head === null) return null
+          sanitizeDiagramDocument(parsed)
+          const next = parsed.documentElement.outerHTML
+          if (next !== html) {
+            html = next
+            continue
+          }
+          const charset = parsed.createElement('meta')
+          charset.setAttribute('charset', 'utf-8')
+          const policy = parsed.createElement('meta')
+          policy.setAttribute('http-equiv', 'Content-Security-Policy')
+          policy.setAttribute('content', DIAGRAM_CSP)
+          parsed.head.prepend(policy)
+          parsed.head.prepend(charset)
+          return `<!doctype html>${parsed.documentElement.outerHTML}`
+        }
+        return null
+      } catch {
+        return null
+      }
+    }
+
     function iconSvg(size, ...children) {
       return h('svg', {
         width: size,
@@ -265,12 +340,21 @@ window.__ModuleLoader__.load({
         h('path', { d: 'M10 11v5M14 11v5' }))
     }
 
+    function RichDiagramsIcon({ size = 16 }) {
+      return iconSvg(size,
+        h('rect', { x: 3, y: 4, width: 7, height: 5, rx: 1.5 }),
+        h('rect', { x: 14, y: 15, width: 7, height: 5, rx: 1.5 }),
+        h('path', { d: 'M10 6.5h3.5a2 2 0 0 1 2 2V15' }),
+        h('path', { d: 'M13 13l2.5 2 2.5-2' }))
+    }
+
     const FEATURE_ICONS = {
       remoteAccess: RemoteAccessIcon,
       sessionDelete: SessionDeleteIcon,
       globalBehaviour: GlobalBehaviourIcon,
       skillCatalog: SkillCatalogIcon,
       subagentRoles: SubagentRolesIcon,
+      richDiagrams: RichDiagramsIcon,
     }
 
     const css = `
@@ -1018,6 +1102,38 @@ window.__ModuleLoader__.load({
               })))
         }
 
+        function HtmlDiagramFrame({ code, streaming, meta, children }) {
+          const features = useStore(featuresStore)
+          const enabled = features.richDiagrams === true
+          const documentHtml = useMemo(() => {
+            if (!enabled || streaming) return null
+            return buildDiagramDocument(code)
+          }, [enabled, code, streaming])
+          if (!enabled || documentHtml === null) return children
+          return h('div', {
+            style: {
+              height: `${diagramHeight(meta)}px`,
+              border: '0.5px solid var(--dsw-alias-border-l1)',
+              borderRadius: '12px',
+              backgroundColor: 'var(--dsw-alias-bg-layer-1)',
+              overflow: 'hidden',
+            },
+          }, h('iframe', {
+            srcDoc: documentHtml,
+            sandbox: '',
+            title: t('diagrams.frameTitle'),
+            loading: 'lazy',
+            referrerPolicy: 'no-referrer',
+            style: {
+              display: 'block',
+              width: '100%',
+              height: '100%',
+              border: 'none',
+              background: 'transparent',
+            },
+          }))
+        }
+
         ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section',
           id: 'dsh-plus-features',
@@ -1055,6 +1171,12 @@ window.__ModuleLoader__.load({
         registerSettingsIcon(ctx, 'dsh-plus-global-behaviour', GlobalBehaviourIcon)
         registerSettingsIcon(ctx, 'dsh-plus-skills', SkillCatalogIcon)
         registerSettingsIcon(ctx, 'dsh-plus-subagent-roles', SubagentRolesIcon)
+
+        ctx.slots.inject('conversation.chat.markdown.fence', () => ctx.slots.register({
+          name: 'conversation.chat.markdown.fence',
+          id: 'dsh-plus/html-diagram',
+          key: DIAGRAM_FENCE,
+        }, HtmlDiagramFrame))
 
         if ('dshDesktop' in globalThis) {
           ctx.inject(['remote:remoteConnection'], scope => {
