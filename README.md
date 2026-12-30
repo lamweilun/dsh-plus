@@ -4,7 +4,15 @@ DSH Plus adds owner-only tools to DeepSeek Harness (DSH) Desktop. It is an indep
 
 Remote access is off by default.
 
-<img width="578" height="750" alt="image" src="https://github.com/user-attachments/assets/e7c3e560-5be7-4b5b-a9dd-48aec946991f" />
+## Screenshots
+
+| DSH Plus feature switches | Remote access |
+| --- | --- |
+| ![DSH Plus feature switches](assets/screenshot-1.png) | ![Remote access settings](assets/screenshot-2.png) |
+| **Global behaviour** | **Skill catalog** |
+| ![Global behaviour settings](assets/screenshot-3.png) | ![Skill catalog settings](assets/screenshot-4.png) |
+| **Subagent roles** | **Memory vault** |
+| ![Subagent roles settings](assets/screenshot-5.png) | ![Memory vault settings](assets/screenshot-6.png) |
 
 ## Features
 
@@ -91,6 +99,8 @@ See [docs/DETAIL.md](docs/DETAIL.md) for the full behavior and limits.
 - `test/memory-vault.test.js`: focused memory vault tests.
 - `locale/en.json`: plugin title and description.
 - `icon.svg`: plugin icon.
+- `assets/`: plugin icon and screenshots.
+- `screenshots.json`: storefront screenshot list.
 
 ## Development
 
