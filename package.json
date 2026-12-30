@@ -1,10 +1,13 @@
 {
-  "name": "dsh-plus",
+  "name": "@lamweilun/dsh-plus",
   "version": "0.1.0",
-  "private": true,
   "license": "MIT",
   "description": "Extra owner tools for DeepSeek Harness Desktop.",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lamweilun/dsh-plus.git"
+  },
   "exports": {
     ".": "./host/index.js",
     "./client": "./client.js",
@@ -17,7 +20,9 @@
     "cordis.patch.yml",
     "locale",
     "docs",
-    "icon.svg"
+    "icon.svg",
+    "assets",
+    "screenshots.json"
   ],
   "engines": {
     "dsh": "^0.4.0-rc.2"
@@ -38,8 +43,10 @@
     }
   },
   "dependencies": {
-    "@deepseek-ai/schemastery": "3.21.0",
     "qrcode-generator": "^1.5.2",
     "yaml": "^2.9.1"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/schemastery": "^3.21.0"
   }
 }
