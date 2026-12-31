@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: 'dsh-plus',
+  id: '@lamweilun/dsh-plus',
   factory(require) {
     const React = require('react')
     const h = React.createElement
