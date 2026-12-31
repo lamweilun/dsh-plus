@@ -12,6 +12,7 @@ import {
 } from './files.js'
 import { FEATURE_LABELS, FeaturesError, featureEnabled, saveFeatures } from './features.js'
 import { MemoryVaultError } from './memory.js'
+import { MemorySettingsError, memorySettingsEditor, saveMemorySettings } from './memory-settings.js'
 import { RemoteAccessError } from './remote.js'
 import { RenameError, renameEditor, renameSessionWithAi, saveFirstPrompt, saveRenamePreference } from './rename.js'
 import { RolesError, roleEditor, saveRoles } from './roles.js'
@@ -350,6 +351,20 @@ export function createApiHandler(ctx, config, remoteAccess, memoryVault) {
         sendJson(res, 200, memoryVault.state())
         return
       }
+      if (pathname === `${PREFIX}/memory/settings`) {
+        if (featureDisabled(res, config, 'memoryVault')) return
+        if (req.method === 'GET') {
+          sendJson(res, 200, await memorySettingsEditor(ctx, config, url.searchParams))
+          return
+        }
+        if (req.method === 'POST') {
+          if (!isJson(req)) return sendFailure(res, 415, 'request/content-type', 'Use application/json.')
+          const body = await readJson(req, MEMORY_BODY_LIMIT)
+          sendJson(res, 200, await saveMemorySettings(ctx, config, body))
+          return
+        }
+        return methodNotAllowed(res, 'GET, POST')
+      }
       if (pathname === `${PREFIX}/memory/clear`) {
         if (featureDisabled(res, config, 'memoryVault')) return
         if (req.method !== 'POST') return methodNotAllowed(res, 'POST')
@@ -423,7 +438,7 @@ export function createApiHandler(ctx, config, remoteAccess, memoryVault) {
       }
       return sendFailure(res, 404, 'not-found', 'Unknown dsh-plus route.')
     } catch (error) {
-      if (error instanceof FilesError || error instanceof RouteError || error instanceof RolesError || error instanceof RemoteAccessError || error instanceof FeaturesError || error instanceof MemoryVaultError || error instanceof RenameError) {
+      if (error instanceof FilesError || error instanceof RouteError || error instanceof RolesError || error instanceof RemoteAccessError || error instanceof FeaturesError || error instanceof MemoryVaultError || error instanceof MemorySettingsError || error instanceof RenameError) {
         sendFailure(res, error.status, error.code, error.message)
         return
       }

@@ -5,26 +5,31 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { featureEnabled } from './features.js'
 import { resolveDshHome } from './files.js'
+import { registerMemoryAutoSave } from './memory-auto.js'
+import { readMemorySettings } from './memory-settings.js'
 import { currentPreset } from './roles.js'
 
 export const MAX_MEMORY_BYTES = 16 * 1024
+export const MAX_COMPACTION_BYTES = 128 * 1024
 export const MAX_TITLE_CHARS = 120
 export const MAX_TAGS = 10
 export const MAX_TAG_CHARS = 32
 export const MAX_SEARCH_RESULTS = 20
 export const MAX_READ_IDS = 20
-export const MAX_READ_BYTES = 64 * 1024
+export const MAX_READ_BYTES = 128 * 1024
 export const MAX_INJECT_ENTRIES = 6
 export const MAX_INJECT_BYTES = 8 * 1024
 export const QUOTA_BYTES = 1024 * 1024 * 1024
 
-const SCHEMA_VERSION = 2
+const SCHEMA_VERSION = 3
 const MAX_QUERY_TERMS = 8
 const MAX_FTS_CANDIDATES = 24
 const LIST_LIMIT = 50
 const MAX_CLAIMED = 6
+const MAX_FIRST_MESSAGE_CHARS = 4000
 const LIMITS = Object.freeze({
   memoryBytes: MAX_MEMORY_BYTES,
+  compactionBytes: MAX_COMPACTION_BYTES,
   titleChars: MAX_TITLE_CHARS,
   tags: MAX_TAGS,
   tagChars: MAX_TAG_CHARS,
@@ -82,6 +87,19 @@ CREATE TRIGGER memory_entries_au AFTER UPDATE ON memory_entries BEGIN
   INSERT INTO memory_entries_fts(rowid, title, tags, content)
   VALUES (new.rowid, new.title, new.tags, new.content);
 END;
+CREATE TABLE memory_cursors (
+  session_id TEXT PRIMARY KEY,
+  last_seq INTEGER NOT NULL,
+  updated_at TEXT NOT NULL
+);
+`
+
+const CURSORS_SCHEMA = `
+CREATE TABLE IF NOT EXISTS memory_cursors (
+  session_id TEXT PRIMARY KEY,
+  last_seq INTEGER NOT NULL,
+  updated_at TEXT NOT NULL
+);
 `
 
 export class MemoryVaultError extends Error {
@@ -173,6 +191,12 @@ function mapEntry(row) {
   }
 }
 
+function sourceFromRow(row) {
+  if (typeof row.source_key === 'string' && row.source_key.startsWith('compaction:')) return 'compaction'
+  if (typeof row.source_session_id === 'string' && row.source_session_id.length > 0) return 'idle'
+  return 'manual'
+}
+
 function mapSummary(row) {
   return {
     id: row.id,
@@ -182,6 +206,14 @@ function mapSummary(row) {
     kind: row.kind,
     updatedAt: row.updated_at,
     excerpt: excerptOf(row.content),
+  }
+}
+
+function mapStateSummary(row) {
+  return {
+    ...mapSummary(row),
+    source: sourceFromRow(row),
+    sourceSessionId: typeof row.source_session_id === 'string' ? row.source_session_id : null,
   }
 }
 
@@ -236,6 +268,27 @@ function validateId(value) {
   return value
 }
 
+function validateSessionId(value) {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 256) {
+    throw new MemoryVaultError('memory/invalid', 'sessionId must be a nonempty string.')
+  }
+  return value
+}
+
+function validateSource(value, label, max) {
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'string' || value.length === 0 || value.length > max) {
+    throw new MemoryVaultError('memory/invalid', `${label} must be a nonempty string.`)
+  }
+  return value
+}
+
+function maxBytesForSourceKey(sourceKey) {
+  return typeof sourceKey === 'string' && sourceKey.startsWith('compaction:')
+    ? MAX_COMPACTION_BYTES
+    : MAX_MEMORY_BYTES
+}
+
 function newId() {
   return randomBytes(6).toString('hex')
 }
@@ -258,12 +311,46 @@ export function queryTerms(text) {
   return terms
 }
 
+/**
+ * Combine recent-message terms with a few terms from the session's first human message.
+ * @param recentText - Recent user or agent message text.
+ * @param firstText - First human message text, or an empty string.
+ * @returns Up to eight unique search terms.
+ */
+export function combineInjectionTerms(recentText, firstText) {
+  const terms = []
+  const seen = new Set()
+  const add = term => {
+    if (seen.has(term) || terms.length >= MAX_QUERY_TERMS) return
+    seen.add(term)
+    terms.push(term)
+  }
+  const recent = queryTerms(recentText)
+  const first = typeof firstText === 'string' && firstText.length > 0 ? queryTerms(firstText) : []
+  for (const term of recent.slice(0, 5)) add(term)
+  for (const term of first) add(term)
+  for (const term of recent.slice(5)) add(term)
+  return terms
+}
+
 function messageText(message) {
   if (!Array.isArray(message?.content)) return ''
   return message.content
     .filter(block => block?.type === 'text' && typeof block.text === 'string')
     .map(block => block.text)
     .join('\n')
+}
+
+function firstHumanFromSurface(session) {
+  const nodes = session?.surface?.nodes
+  if (!Array.isArray(nodes)) return ''
+  for (const node of nodes) {
+    const event = session.eventAt(node)
+    if (event?.type !== 'user/message' || event.data?.source?.kind !== 'user') continue
+    const text = messageText(event.data)
+    if (text.length > 0) return text
+  }
+  return ''
 }
 
 export function renderMemoryContext(rows) {
@@ -378,15 +465,16 @@ export class MemoryStore {
           try { db.exec('ROLLBACK') } catch {}
           throw error
         }
-      } else if (version === 1) {
+      } else if (version < SCHEMA_VERSION) {
         db.exec('BEGIN IMMEDIATE')
         try {
           const current = Number(db.prepare('PRAGMA user_version').get().user_version)
-          if (current === 1) {
-            db.exec("DELETE FROM memory_entries WHERE kind = 'checkpoint'")
-            db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
-          } else if (current > SCHEMA_VERSION) {
+          if (current > SCHEMA_VERSION) {
             throw new MemoryVaultError('memory/schema-newer', 'The memory vault was created by a newer DSH Plus version.', 409)
+          } else if (current < SCHEMA_VERSION) {
+            if (current === 1) db.exec("DELETE FROM memory_entries WHERE kind = 'checkpoint'")
+            db.exec(CURSORS_SCHEMA)
+            db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
           }
           db.exec('COMMIT')
         } catch (error) {
@@ -445,11 +533,18 @@ export class MemoryStore {
     }
   }
 
-  listRecent(limit) {
+  listRecent(limit, options = {}) {
     const db = this.ensure()
     return db.prepare('SELECT * FROM memory_entries ORDER BY updated_at DESC LIMIT ?')
       .all(limit)
-      .map(mapSummary)
+      .map(options.withSource === true ? mapStateSummary : mapSummary)
+  }
+
+  listRecentEntries(limit) {
+    const db = this.ensure()
+    return db.prepare('SELECT * FROM memory_entries ORDER BY updated_at DESC LIMIT ?')
+      .all(limit)
+      .map(mapEntry)
   }
 
   state() {
@@ -462,7 +557,7 @@ export class MemoryStore {
       counts = {
         memories: Number(db.prepare('SELECT COUNT(*) AS count FROM memory_entries').get().count),
       }
-      memories = this.listRecent(LIST_LIMIT)
+      memories = this.listRecent(LIST_LIMIT, { withSource: true })
     } catch (failure) {
       const mapped = this.mapError(failure)
       error = { code: mapped.code, message: mapped.message }
@@ -478,21 +573,29 @@ export class MemoryStore {
     }
   }
 
-  saveMemory(input) {
+  saveMemory(input, options = {}) {
     if (!objectValue(input)) throw new MemoryVaultError('memory/invalid', 'A memory object is required.')
     const title = validateTitle(input.title)
-    const content = validateContent(input.content, MAX_MEMORY_BYTES, 'content')
+    let maxBytes = options.maxBytes ?? MAX_MEMORY_BYTES
+    if (input.id !== undefined && options.maxBytes === undefined) {
+      const entryId = validateId(input.id)
+      const row = this.ensure().prepare('SELECT source_key FROM memory_entries WHERE id = ?').get(entryId)
+      maxBytes = maxBytesForSourceKey(row?.source_key)
+    }
+    const content = validateContent(input.content, maxBytes, 'content')
     const tags = input.tags === undefined ? undefined : validateTags(input.tags)
     const pinned = input.pinned === undefined ? undefined : validatePinned(input.pinned)
     const now = new Date().toISOString()
     if (input.id === undefined) {
+      const sourceSessionId = validateSource(options.sourceSessionId, 'sourceSessionId', 256)
+      const sourceKey = validateSource(options.sourceKey, 'sourceKey', 512)
       const db = this.ensure()
       const id = newId()
       try {
         db.prepare(`INSERT INTO memory_entries
           (id, title, content, tags, pinned, kind, source_session_id, source_key, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, 'memory', NULL, NULL, ?, ?)`)
-          .run(id, title, content, JSON.stringify(tags ?? []), pinned === true ? 1 : 0, now, now)
+          VALUES (?, ?, ?, ?, ?, 'memory', ?, ?, ?, ?)`)
+          .run(id, title, content, JSON.stringify(tags ?? []), pinned === true ? 1 : 0, sourceSessionId, sourceKey, now, now)
       } catch (error) {
         throw this.mapError(error)
       }
@@ -519,12 +622,77 @@ export class MemoryStore {
     }
   }
 
+  saveAutoMemory(input) {
+    if (!objectValue(input)) throw new MemoryVaultError('memory/invalid', 'A memory object is required.')
+    const sourceKey = validateSource(input.sourceKey, 'sourceKey', 512)
+    const maxBytes = input.maxBytes ?? MAX_MEMORY_BYTES
+    const existing = this.findBySourceKey(sourceKey)
+    if (existing !== undefined) {
+      const saved = this.saveMemory({
+        id: existing,
+        title: input.title,
+        content: input.content,
+        tags: input.tags,
+        pinned: input.pinned,
+      }, { maxBytes })
+      return { ...saved, created: false }
+    }
+    const saved = this.saveMemory({
+      title: input.title,
+      content: input.content,
+      tags: input.tags,
+      pinned: input.pinned,
+    }, {
+      maxBytes,
+      sourceSessionId: input.sourceSessionId,
+      sourceKey,
+    })
+    return { ...saved, created: true }
+  }
+
+  findBySourceKey(sourceKey) {
+    const key = validateSource(sourceKey, 'sourceKey', 512)
+    if (key === null) return undefined
+    const row = this.ensure().prepare('SELECT id FROM memory_entries WHERE source_key = ?').get(key)
+    return row === undefined ? undefined : row.id
+  }
+
   getEntry(id) {
     const entryId = validateId(id)
     const db = this.ensure()
     const row = db.prepare('SELECT * FROM memory_entries WHERE id = ?').get(entryId)
     if (row === undefined) throw new MemoryVaultError('memory/not-found', 'No memory with that id exists.', 404)
     return mapEntry(row)
+  }
+
+  sourceOf(id) {
+    const entryId = validateId(id)
+    const row = this.ensure().prepare('SELECT source_key, source_session_id FROM memory_entries WHERE id = ?').get(entryId)
+    if (row === undefined) return undefined
+    return sourceFromRow(row)
+  }
+
+  getCursor(sessionId) {
+    const id = validateSessionId(sessionId)
+    const row = this.ensure().prepare('SELECT last_seq FROM memory_cursors WHERE session_id = ?').get(id)
+    return row === undefined ? -1 : Number(row.last_seq)
+  }
+
+  setCursor(sessionId, seq) {
+    const id = validateSessionId(sessionId)
+    if (!Number.isInteger(seq) || seq < -1) {
+      throw new MemoryVaultError('memory/invalid', 'The cursor sequence is invalid.')
+    }
+    const db = this.ensure()
+    const now = new Date().toISOString()
+    try {
+      db.prepare(`INSERT INTO memory_cursors (session_id, last_seq, updated_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT(session_id) DO UPDATE SET last_seq = excluded.last_seq, updated_at = excluded.updated_at`)
+        .run(id, seq, now)
+    } catch (error) {
+      throw this.mapError(error)
+    }
   }
 
   updateEntry(input) {
@@ -542,7 +710,8 @@ export class MemoryStore {
         throw new MemoryVaultError('memory/changed', 'This entry changed after it was loaded. Reload it and try again.', 409)
       }
       const title = validateTitle(input.title)
-      const content = validateContent(input.content, MAX_MEMORY_BYTES, 'content')
+      const maxBytes = maxBytesForSourceKey(current.source_key)
+      const content = validateContent(input.content, maxBytes, 'content')
       const nextTags = input.tags === undefined ? parseTags(current.tags) : validateTags(input.tags)
       const nextPinned = input.pinned === undefined ? current.pinned === 1 : validatePinned(input.pinned)
       const updatedAt = nextTimestamp(current.updated_at)
@@ -914,6 +1083,13 @@ function readTool(store, enabled, allowed) {
 export function registerMemoryVault(ctx, config, options = {}) {
   const store = new MemoryStore(options)
   const claimed = new Map()
+  const firstMessages = new Map()
+  const firstLoading = new Set()
+  const pendingFirst = new Map()
+  const autoSave = registerMemoryAutoSave(ctx, config, store, {
+    maxMemoryBytes: MAX_MEMORY_BYTES,
+    maxCompactionBytes: MAX_COMPACTION_BYTES,
+  })
   let contextScope
   let toolsScope
   let disposers = []
@@ -978,7 +1154,11 @@ export function registerMemoryVault(ctx, config, options = {}) {
     try {
       const messages = currentMessages(session)
       if (messages.length === 0) return ''
-      const terms = queryTerms(messages.map(message => message.text).join('\n'))
+      const settings = readMemorySettings(config)
+      const first = settings.autoReadFirstMessage
+        ? (firstMessages.get(session.id) || firstHumanFromSurface(session))
+        : ''
+      const terms = combineInjectionTerms(messages.map(message => message.text).join('\n'), first)
       const rows = store.selectForInjection(terms)
       return renderMemoryContext(rows)
     } catch {
@@ -986,8 +1166,58 @@ export function registerMemoryVault(ctx, config, options = {}) {
     }
   }
 
+  const loadFirstMessage = session => {
+    const sessionId = session?.id
+    if (typeof sessionId !== 'string') return
+    const cached = firstMessages.get(sessionId)
+    if ((typeof cached === 'string' && cached.length > 0) || firstLoading.has(sessionId)) return
+    if (typeof session.readEvents !== 'function') return
+    firstLoading.add(sessionId)
+    Promise.resolve()
+      .then(() => session.readEvents(0, session.seq))
+      .then(events => {
+        if (!firstLoading.has(sessionId)) return
+        let text = ''
+        for (const event of events) {
+          if (event?.type !== 'user/message' || event.data?.source?.kind !== 'user') continue
+          text = messageText(event.data)
+          if (text.length > 0) break
+        }
+        if (text.length === 0) text = pendingFirst.get(sessionId) ?? ''
+        if (text.length > 0) {
+          firstMessages.set(sessionId, Array.from(text).slice(0, MAX_FIRST_MESSAGE_CHARS).join(''))
+        }
+      })
+      .catch(() => {
+        const text = pendingFirst.get(sessionId) ?? ''
+        if (firstLoading.has(sessionId) && text.length > 0) {
+          firstMessages.set(sessionId, Array.from(text).slice(0, MAX_FIRST_MESSAGE_CHARS).join(''))
+        }
+      })
+      .finally(() => {
+        firstLoading.delete(sessionId)
+        pendingFirst.delete(sessionId)
+      })
+  }
+
+  const captureFirstMessage = (session, message) => {
+    const sessionId = session?.id
+    if (typeof sessionId !== 'string') return
+    const cached = firstMessages.get(sessionId)
+    if (typeof cached === 'string' && cached.length > 0) return
+    const text = messageText(message)
+    if (text.length === 0) return
+    const capped = Array.from(text).slice(0, MAX_FIRST_MESSAGE_CHARS).join('')
+    if (firstLoading.has(sessionId)) {
+      if (!pendingFirst.has(sessionId)) pendingFirst.set(sessionId, capped)
+      return
+    }
+    firstMessages.set(sessionId, capped)
+  }
+
   const onClaimed = ({ agent, message }) => {
     if (!enabled() || !INJECTABLE_SOURCE_KINDS.has(message?.source?.kind)) return
+    if (readMemorySettings(config).autoReadFirstMessage) loadFirstMessage(agent?.session)
     const sessionId = agent?.session?.id
     if (sessionId === undefined) return
     const text = messageText(message)
@@ -997,13 +1227,31 @@ export function registerMemoryVault(ctx, config, options = {}) {
     claimed.set(sessionId, batch)
   }
 
+  const forgetSession = sessionId => {
+    claimed.delete(sessionId)
+    firstMessages.delete(sessionId)
+    firstLoading.delete(sessionId)
+    pendingFirst.delete(sessionId)
+  }
+
   const onAgentDisposed = ({ agent }) => {
     const sessionId = agent?.session?.id
-    if (sessionId !== undefined) claimed.delete(sessionId)
+    if (sessionId !== undefined) forgetSession(sessionId)
+  }
+
+  const onSessionDisposed = session => {
+    const sessionId = session?.id
+    if (sessionId !== undefined) forgetSession(sessionId)
   }
 
   const onSessionEvent = (session, event) => {
     if (!enabled()) return
+    if (readMemorySettings(config).autoReadFirstMessage) {
+      loadFirstMessage(session)
+      if (event.type === 'user/message' && event.data?.source?.kind === 'user') {
+        captureFirstMessage(session, event.data)
+      }
+    }
     if (event.type === 'step/end' || event.type === 'turn/end') {
       claimed.delete(session.id)
     }
@@ -1015,13 +1263,18 @@ export function registerMemoryVault(ctx, config, options = {}) {
     }
     disposers = []
     claimed.clear()
+    firstMessages.clear()
+    firstLoading.clear()
+    pendingFirst.clear()
   }
 
   const sync = () => {
     teardown()
+    autoSave.refresh()
     if (!enabled()) return
     disposers = [
       ctx.on('session/event', onSessionEvent),
+      ctx.on('session/disposed', onSessionDisposed),
       ctx.on('agent/inbox/claimed', onClaimed),
       ctx.on('agent/disposed', onAgentDisposed),
     ]
@@ -1084,6 +1337,7 @@ export function registerMemoryVault(ctx, config, options = {}) {
   })
 
   ctx.effect(() => () => {
+    autoSave.dispose()
     teardown()
     store.close()
   }, 'dsh-plus: memory vault')

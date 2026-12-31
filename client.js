@@ -284,7 +284,41 @@ window.__ModuleLoader__.load({
       memory: {
         title: 'Memory vault',
         description: 'A local SQLite notebook shared by sessions. The assistant saves durable notes; relevant notes and pinned notes are injected automatically where the session preset allows runtime context. Chat and Minimal do not receive automatic memory or the memory tools.',
-        warning: 'Memories are stored locally in plain text. Sessions can receive them through automatic injection, even when memory tools are denied. Session deletion keeps this data. Clear removes the vault, but copies already recorded in session logs remain until those sessions are deleted.',
+        warning: 'Memories are stored locally in plain text. Sessions can receive them through automatic injection, even when memory tools are denied. Automatic idle saving sends a bounded conversation excerpt and recent notes to the configured model. Session deletion keeps this data. Clear removes the vault, but copies already recorded in session logs remain until those sessions are deleted.',
+        autoSettingsTitle: 'Automatic memory',
+        autoSettingsDescription: 'Choose which automatic memory actions are enabled. Changes apply immediately.',
+        autoSaveIdle: 'Save automatically after a quiet turn',
+        autoSaveIdleHint: 'When a turn ends and the session stays quiet for the idle time, a model summarizes the new conversation into memory notes.',
+        autoSaveCompaction: 'Save compaction summaries',
+        autoSaveCompactionHint: 'When DSH compacts older history, save the summary as a memory note.',
+        autoReadFirstMessage: 'Use the session’s first message when finding notes',
+        autoReadFirstMessageHint: 'Include the first human message with the latest messages when selecting notes for automatic injection.',
+        summarizerTitle: 'Idle summarizer',
+        summarizerDescription: 'Choose the model and reasoning effort used to write notes after a quiet turn, and how long to wait.',
+        primaryModel: 'Session’s primary model',
+        provider: 'Provider',
+        model: 'Model',
+        effort: 'Reasoning effort',
+        effortDefault: 'Model default',
+        selectModel: 'Select a model',
+        currentEffort: '{effort} (unavailable)',
+        missing: '{value} (missing)',
+        modelFailures: 'Some model catalogs could not be loaded: {providers}.',
+        noProviders: 'No LLM providers are available.',
+        effortFailed: 'The model’s reasoning efforts could not be loaded.',
+        idleMinutes: 'Idle time (minutes)',
+        idleMinutesHint: 'From 1 to 60 minutes. The timer starts when a turn ends and resets on new activity.',
+        saveSettings: 'Save',
+        savingSettings: 'Saving…',
+        settingsSaved: 'Settings saved.',
+        settingsSaveFailed: 'The memory settings could not be saved.',
+        settingsFailed: 'The memory settings could not be loaded.',
+        source: {
+          manual: 'Assistant',
+          idle: 'Auto (idle)',
+          compaction: 'Auto (compaction)',
+        },
+        sourceSession: 'Session {id}',
         usageTitle: 'Storage',
         mainUsage: '{used} of {quota} ({percent}%)',
         totalUsage: 'Total on disk including temporary SQLite files: {total}',
@@ -889,6 +923,112 @@ window.__ModuleLoader__.load({
       const data = state.phase === 'ready' ? state.data : null
       const total = data?.counts?.memories ?? 0
       const entryActionsDisabled = entryBusy !== null || deleting !== null || editingId !== null
+      const loadSettings = useCallback(() => api('/memory/settings'), [])
+      const { state: settingsState, reload: reloadSettings } = useLoader(loadSettings)
+      const [settingsDraft, setSettingsDraft] = useState(null)
+      const [settingsBaseline, setSettingsBaseline] = useState('')
+      const [settingsSaving, setSettingsSaving] = useState(false)
+      const [settingsNote, setSettingsNote] = useState(null)
+      const [settingsFailure, setSettingsFailure] = useState(null)
+      const [toggles, setToggles] = useState({
+        autoSaveIdle: true,
+        autoSaveCompaction: true,
+        autoReadFirstMessage: true,
+      })
+      const [toggleBusy, setToggleBusy] = useState(null)
+      const [toggleFailure, setToggleFailure] = useState(null)
+
+      useEffect(() => {
+        if (settingsState.phase !== 'ready' || settingsState.data === null) return
+        const saved = settingsState.data.settings
+        if (saved === undefined || saved === null || typeof saved !== 'object') return
+        setToggles({
+          autoSaveIdle: saved.autoSaveIdle === true,
+          autoSaveCompaction: saved.autoSaveCompaction === true,
+          autoReadFirstMessage: saved.autoReadFirstMessage === true,
+        })
+        const draft = {
+          provider: saved.provider,
+          model: saved.model,
+          reasoningEffort: saved.reasoningEffort,
+          idleMinutes: String(saved.idleMinutes),
+        }
+        setSettingsDraft(draft)
+        setSettingsBaseline(JSON.stringify(draft))
+        setSettingsNote(null)
+        setSettingsFailure(null)
+        setToggleFailure(null)
+      }, [settingsState.phase, settingsState.data])
+
+      const provider = settingsDraft?.provider ?? ''
+      const model = settingsDraft?.model ?? ''
+      const efforts = useModelEfforts(provider, model, '/memory/settings')
+      const settingsDirty = settingsDraft !== null && JSON.stringify(settingsDraft) !== settingsBaseline
+      const settingsIncomplete = provider.length > 0 && model.length === 0
+
+      const toggleSetting = async (key, checked) => {
+        if (toggleBusy !== null) return
+        const previous = toggles[key]
+        setToggles(current => ({ ...current, [key]: checked }))
+        setToggleBusy(key)
+        setToggleFailure(null)
+        setSettingsFailure(null)
+        setSettingsNote(null)
+        try {
+          const result = await api('/memory/settings', { method: 'POST', body: { [key]: checked } })
+          const saved = result?.settings?.[key]
+          if (typeof saved !== 'boolean') {
+            throw requestError('memory/invalid', 'The Host returned an invalid setting.', 0)
+          }
+          setToggles(current => ({ ...current, [key]: saved }))
+        } catch (error) {
+          setToggles(current => ({ ...current, [key]: previous }))
+          setToggleFailure(error)
+        } finally {
+          setToggleBusy(null)
+        }
+      }
+
+      const saveSettings = async () => {
+        if (settingsSaving || settingsDraft === null) return
+        const idle = settingsDraft.idleMinutes.trim()
+        if (!/^\d+$/.test(idle) || Number(idle) < 1 || Number(idle) > 60) {
+          setSettingsFailure(requestError('memory/invalid', t('memory.idleMinutesHint'), 0))
+          return
+        }
+        setSettingsSaving(true)
+        setSettingsNote(null)
+        setSettingsFailure(null)
+        setToggleFailure(null)
+        try {
+          const result = await api('/memory/settings', {
+            method: 'POST',
+            body: {
+              provider: settingsDraft.provider,
+              model: settingsDraft.model,
+              reasoningEffort: settingsDraft.reasoningEffort,
+              idleMinutes: Number(idle),
+            },
+          })
+          const saved = result?.settings
+          if (saved === undefined || typeof saved !== 'object') {
+            throw requestError('memory/invalid', 'The Host returned invalid settings.', 0)
+          }
+          const next = {
+            provider: saved.provider,
+            model: saved.model,
+            reasoningEffort: saved.reasoningEffort,
+            idleMinutes: String(saved.idleMinutes),
+          }
+          setSettingsDraft(next)
+          setSettingsBaseline(JSON.stringify(next))
+          setSettingsNote(t('memory.settingsSaved'))
+        } catch (error) {
+          setSettingsFailure(error)
+        } finally {
+          setSettingsSaving(false)
+        }
+      }
 
       const clear = async () => {
         if (busy) return
@@ -1067,6 +1207,12 @@ window.__ModuleLoader__.load({
                 h('p', { className: 'dsh-plus-item-name' }, row.title),
                 h('p', { className: 'dsh-plus-text' }, row.excerpt),
                 h('div', { className: 'dsh-plus-vault-meta' },
+                  h('span', { className: 'dsh-plus-badge' }, t(`memory.source.${row.source ?? 'manual'}`)),
+                  row.sourceSessionId
+                    ? h('span', { className: 'dsh-plus-label' }, t('memory.sourceSession', {
+                      id: row.sourceSessionId.slice(0, 8),
+                    }))
+                    : null,
                   row.pinned ? h('span', { className: 'dsh-plus-badge dsh-plus-badge--pinned' }, t('memory.pinned')) : null,
                   ...row.tags.map(tag => h('span', { key: tag, className: 'dsh-plus-badge' }, tag)),
                   h('span', { className: 'dsh-plus-label' }, t('memory.updated', {
@@ -1092,6 +1238,187 @@ window.__ModuleLoader__.load({
         }))
       }
 
+      const renderSettings = () => {
+        if (
+          settingsState.phase === 'error'
+          || (settingsState.data !== null && (settingsState.data.settings === undefined || settingsState.data.settings === null))
+        ) {
+          return h('div', { key: 'settings', className: 'dsh-plus-card' },
+            h('h3', { className: 'dsh-plus-item-name' }, t('memory.autoSettingsTitle')),
+            h(ErrorNotice, { message: settingsState.error?.message ?? t('memory.settingsFailed') }),
+            h('div', { className: 'dsh-plus-actions' },
+              h('button', {
+                type: 'button',
+                className: 'dsh-plus-button',
+                onClick: () => { void reloadSettings() },
+              }, t('common.retry'))))
+        }
+        if (settingsState.data === null || settingsDraft === null) {
+          return h('div', { key: 'settings', className: 'dsh-plus-card' },
+            h('p', { className: 'dsh-plus-text' }, t('common.loading')))
+        }
+        const settingsData = settingsState.data
+        const modelErrorEntries = Object.entries(settingsData.modelErrors ?? {})
+        const providerNames = new Map(settingsData.providers.map(entry => [entry.id, entry.name]))
+        const providerChoices = [{ value: '', label: t('memory.primaryModel') }]
+        for (const entry of settingsData.providers) providerChoices.push({ value: entry.id, label: entry.name })
+        if (provider.length > 0 && !settingsData.providers.some(entry => entry.id === provider)) {
+          providerChoices.push({ value: provider, label: t('memory.missing', { value: provider }), disabled: true })
+        }
+        const modelChoices = provider.length === 0
+          ? [{ value: '', label: t('memory.primaryModel') }]
+          : roleSelectChoices(settingsData.models[provider] ?? [], model, t('memory.missing', { value: model }))
+        if (provider.length > 0 && model.length === 0) {
+          modelChoices.unshift({ value: '', label: t('memory.selectModel'), disabled: true })
+        }
+        const effortChoices = [{ value: '', label: t('memory.effortDefault') }]
+        for (const effort of efforts.data?.efforts ?? []) effortChoices.push({ value: effort.id, label: effort.name })
+        if (
+          typeof settingsDraft.reasoningEffort === 'string'
+          && settingsDraft.reasoningEffort.length > 0
+          && !effortChoices.some(choice => choice.value === settingsDraft.reasoningEffort)
+        ) {
+          effortChoices.push({
+            value: settingsDraft.reasoningEffort,
+            label: t('memory.currentEffort', { effort: settingsDraft.reasoningEffort }),
+            disabled: true,
+          })
+        }
+        const toggleRow = (key, labelKey, hintKey) => h('div', { key },
+          h('label', { className: 'dsh-plus-check' },
+            h('input', {
+              type: 'checkbox',
+              checked: toggles[key],
+              disabled: toggleBusy !== null,
+              onChange: event => { void toggleSetting(key, event.target.checked) },
+            }),
+            t(labelKey)),
+          h('p', { className: 'dsh-plus-text' }, t(hintKey)))
+        return h(React.Fragment, { key: 'settings' },
+          h('div', { className: 'dsh-plus-card' },
+            h('h3', { className: 'dsh-plus-item-name' }, t('memory.autoSettingsTitle')),
+            h('p', { className: 'dsh-plus-text' }, t('memory.autoSettingsDescription')),
+            toggleRow('autoSaveIdle', 'memory.autoSaveIdle', 'memory.autoSaveIdleHint'),
+            toggleRow('autoSaveCompaction', 'memory.autoSaveCompaction', 'memory.autoSaveCompactionHint'),
+            toggleRow('autoReadFirstMessage', 'memory.autoReadFirstMessage', 'memory.autoReadFirstMessageHint'),
+            toggleFailure === null
+              ? null
+              : h(ErrorNotice, { message: `${t('memory.settingsSaveFailed')} ${toggleFailure.message ?? ''}`.trim() })),
+          toggles.autoSaveIdle
+            ? h('div', { className: 'dsh-plus-card' },
+            h('h3', { className: 'dsh-plus-item-name' }, t('memory.summarizerTitle')),
+            h('p', { className: 'dsh-plus-text' }, t('memory.summarizerDescription')),
+            modelErrorEntries.length === 0
+              ? null
+              : h('div', { className: 'dsh-plus-notice' },
+                t('memory.modelFailures', {
+                  providers: modelErrorEntries.map(([id]) => providerNames.get(id) ?? id).join(', '),
+                })),
+            settingsData.providers.length === 0
+              ? h('div', { className: 'dsh-plus-notice' }, t('memory.noProviders'))
+              : null,
+            h('div', { className: 'dsh-plus-grid' },
+              h('label', { className: 'dsh-plus-field' },
+                h('span', { className: 'dsh-plus-label' }, t('memory.provider')),
+                h('select', {
+                  className: 'dsh-plus-select',
+                  value: provider,
+                  disabled: settingsSaving,
+                  onChange: event => {
+                    const nextProvider = event.target.value
+                    setSettingsDraft({
+                      ...settingsDraft,
+                      provider: nextProvider,
+                      model: nextProvider.length === 0 ? '' : (settingsData.models[nextProvider]?.[0]?.id ?? ''),
+                      reasoningEffort: '',
+                    })
+                    setSettingsNote(null)
+                    setSettingsFailure(null)
+                  },
+                }, providerChoices.map(choice => h('option', {
+                  key: choice.value,
+                  value: choice.value,
+                  disabled: choice.disabled,
+                }, choice.label)))),
+              h('label', { className: 'dsh-plus-field' },
+                h('span', { className: 'dsh-plus-label' }, t('memory.model')),
+                h('select', {
+                  className: 'dsh-plus-select',
+                  value: model,
+                  disabled: settingsSaving || provider.length === 0,
+                  onChange: event => {
+                    setSettingsDraft({ ...settingsDraft, model: event.target.value, reasoningEffort: '' })
+                    setSettingsNote(null)
+                    setSettingsFailure(null)
+                  },
+                }, modelChoices.map(choice => h('option', {
+                  key: choice.value,
+                  value: choice.value,
+                  disabled: choice.disabled,
+                }, choice.label)))),
+              h('label', { className: 'dsh-plus-field' },
+                h('span', { className: 'dsh-plus-label' }, t('memory.effort')),
+                h('select', {
+                  className: 'dsh-plus-select',
+                  value: settingsDraft.reasoningEffort ?? '',
+                  disabled: settingsSaving || provider.length === 0,
+                  onChange: event => {
+                    setSettingsDraft({ ...settingsDraft, reasoningEffort: event.target.value })
+                    setSettingsNote(null)
+                    setSettingsFailure(null)
+                  },
+                }, effortChoices.map(choice => h('option', {
+                  key: choice.value,
+                  value: choice.value,
+                  disabled: choice.disabled,
+                }, choice.label))),
+                efforts.phase === 'loading'
+                  ? h('span', { className: 'dsh-plus-label' }, t('common.loading'))
+                  : efforts.phase === 'error'
+                    ? h('span', { className: 'dsh-plus-error', role: 'alert' }, t('memory.effortFailed'))
+                    : null),
+              h('label', { className: 'dsh-plus-field' },
+                h('span', { className: 'dsh-plus-label' }, t('memory.idleMinutes')),
+                h('input', {
+                  type: 'number',
+                  min: 1,
+                  max: 60,
+                  step: 1,
+                  className: 'dsh-plus-select',
+                  value: settingsDraft.idleMinutes,
+                  disabled: settingsSaving,
+                  onChange: event => {
+                    setSettingsDraft({ ...settingsDraft, idleMinutes: event.target.value })
+                    setSettingsNote(null)
+                    setSettingsFailure(null)
+                  },
+                }),
+                h('span', { className: 'dsh-plus-label' }, t('memory.idleMinutesHint')))),
+            h('div', { className: 'dsh-plus-actions' },
+              h('button', {
+                type: 'button',
+                className: 'dsh-plus-button dsh-plus-button--primary',
+                disabled: settingsSaving || !settingsDirty || settingsIncomplete,
+                onClick: () => { void saveSettings() },
+              }, settingsSaving ? t('memory.savingSettings') : t('memory.saveSettings')),
+              h('button', {
+                type: 'button',
+                className: 'dsh-plus-button',
+                disabled: settingsSaving,
+                onClick: () => {
+                  setSettingsNote(null)
+                  setSettingsFailure(null)
+                  setToggleFailure(null)
+                  void reloadSettings()
+                },
+              }, t('common.reload'))),
+            settingsNote === null ? null : h('p', { className: 'dsh-plus-success', role: 'status' }, settingsNote),
+            settingsFailure === null
+              ? null
+              : h(ErrorNotice, { message: `${t('memory.settingsSaveFailed')} ${settingsFailure.message ?? ''}`.trim() }))
+            : null)
+      }
+
       return h('div', { className: 'dsh-plus-section' },
         h(Styles),
         h('h2', { className: 'dsh-plus-heading' }, t('memory.title')),
@@ -1105,6 +1432,7 @@ window.__ModuleLoader__.load({
           : data === null
             ? h('div', { className: 'dsh-plus-card' }, h('p', { className: 'dsh-plus-text' }, t('common.loading')))
             : h(React.Fragment, null,
+              renderSettings(),
               h('div', { className: 'dsh-plus-card' },
                 h('h3', { className: 'dsh-plus-item-name' }, t('memory.usageTitle')),
                 h('p', { className: 'dsh-plus-text' }, t('memory.mainUsage', {

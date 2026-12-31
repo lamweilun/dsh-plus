@@ -16,6 +16,15 @@ export const Config = z.object({
     reasoningEffort: z.string().default(''),
     firstPrompt: z.boolean().default(false),
   }).default({}).volatile(),
+  memory: z.object({
+    autoSaveIdle: z.boolean().default(true),
+    autoSaveCompaction: z.boolean().default(true),
+    autoReadFirstMessage: z.boolean().default(true),
+    idleMinutes: z.natural().min(1).max(60).default(5),
+    provider: z.string().default(''),
+    model: z.string().default(''),
+    reasoningEffort: z.string().default(''),
+  }).default({}).volatile(),
   features: z.object(Object.fromEntries(
     Object.entries(FEATURE_DEFAULTS).map(([key, value]) => [key, z.boolean().default(value)]),
   )).default({}).volatile(),
@@ -36,8 +45,9 @@ export function apply(ctx, config) {
   let roleToolEnabled = featureEnabled(saved, 'subagentRoles')
   ctx.effect(() => ctx.on('loader/volatile-update', paths => {
     const featuresChanged = paths.some(path => path[0] === 'features')
+    const memoryChanged = paths.some(path => path[0] === 'memory')
     const rolesChanged = paths.some(path => path[0] === 'roles')
-    if (!featuresChanged && !rolesChanged) return
+    if (!featuresChanged && !memoryChanged && !rolesChanged) return
     const nextRoleToolEnabled = featureEnabled(saved, 'subagentRoles')
     if (rolesChanged || nextRoleToolEnabled !== roleToolEnabled) {
       roleToolEnabled = nextRoleToolEnabled
@@ -52,7 +62,7 @@ export function apply(ctx, config) {
         ctx.logger?.warn?.('dsh-plus: stopping remote access after disabling failed', error)
       })
     }
-    if (featuresChanged) {
+    if (featuresChanged || memoryChanged) {
       try {
         memoryVault.refresh()
       } catch (error) {
