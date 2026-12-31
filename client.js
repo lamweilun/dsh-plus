@@ -3,12 +3,12 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const { IconTrashOutlineRegular } = require('@deepseek-ai/dsh-client-ui-primitives/client')
+    const { IconTrashOutlineRegular, IconGitBranchOutlineRegular, IconFolderCloseRegular, IconWarningTriangleOutlineRegular } = require('@deepseek-ai/dsh-client-ui-primitives/client')
     const { useCallback, useEffect, useMemo, useRef, useState } = React
     const NS = 'dshPlus'
     const API = '/dsh-plus/api'
     // Keep alphabetical by display name; see docs/DETAIL.md#maintenance.
-    const FEATURE_KEYS = ['aiRename', 'globalBehaviour', 'memoryVault', 'remoteAccess', 'richDiagrams', 'sessionDelete', 'skillCatalog', 'subagentRoles']
+    const FEATURE_KEYS = ['aiRename', 'gitStatus', 'globalBehaviour', 'memoryVault', 'remoteAccess', 'richDiagrams', 'sessionDelete', 'skillCatalog', 'subagentRoles']
 
     const en = {
       sections: {
@@ -44,6 +44,10 @@ window.__ModuleLoader__.load({
           aiRename: {
             name: 'AI Rename',
             description: 'Add “Rename with AI…” to the session context menu. It asks the configured model for a short title based on the conversation.',
+          },
+          gitStatus: {
+            name: 'Git status',
+            description: 'Show a Git section in the Session panel with a row for each Workspace folder: branch, ahead/behind, and added/deleted lines. Rows refresh when the panel opens or the window regains focus.',
           },
           globalBehaviour: {
             name: 'Global behaviour',
@@ -357,6 +361,24 @@ window.__ModuleLoader__.load({
         storageError: 'The vault could not be read: {message}',
         retry: 'Try again',
       },
+      gitStatus: {
+        title: 'Git',
+        checking: 'Checking…',
+        notRepository: 'Not a git repository',
+        unavailable: 'Git status unavailable',
+        error: 'Git error',
+        branch: 'Branch',
+        detached: 'detached',
+        upstream: 'Upstream',
+        changes: 'Changes',
+        modified: 'Modified',
+        untracked: 'Untracked',
+        root: 'Repository root',
+        worktree: 'Worktree',
+        lastCommit: 'Last commit',
+        ahead: 'Ahead',
+        behind: 'Behind',
+      },
     }
 
     function flattenLocale(dictionary, prefix = '', target = {}) {
@@ -531,10 +553,19 @@ window.__ModuleLoader__.load({
         h('path', { d: 'M15 14.5l.8 1.7 1.7.8-1.7.8-.8 1.7-.8-1.7-1.7-.8 1.7-.8z' }))
     }
 
+    function GitStatusIcon({ size = 16 }) {
+      return iconSvg(size,
+        h('circle', { cx: 7, cy: 6, r: 2 }),
+        h('circle', { cx: 7, cy: 18, r: 2 }),
+        h('circle', { cx: 17, cy: 8, r: 2 }),
+        h('path', { d: 'M7 8v8M17 10c0 3-2 4-5 4H7' }))
+    }
+
     const FEATURE_ICONS = {
       remoteAccess: RemoteAccessIcon,
       sessionDelete: SessionDeleteIcon,
       aiRename: AiRenameIcon,
+      gitStatus: GitStatusIcon,
       globalBehaviour: GlobalBehaviourIcon,
       skillCatalog: SkillCatalogIcon,
       subagentRoles: SubagentRolesIcon,
@@ -2737,6 +2768,167 @@ window.__ModuleLoader__.load({
             },
           }))
         }
+
+        const ENV_GIT_CSS = `
+.dsh-plus-env-branch{max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-secondary);font-size:12px}
+.dsh-plus-env-diff{display:inline-flex;gap:4px;font-variant-numeric:tabular-nums;font-size:12px}
+.dsh-plus-env-added{color:var(--dsw-alias-state-success-primary)}
+.dsh-plus-env-deleted{color:var(--dsw-alias-state-error-primary)}
+.dsh-plus-env-note{color:var(--dsw-alias-label-secondary);font-size:12px}
+.dsh-plus-env-ab{color:var(--dsw-alias-label-secondary);font-size:12px}
+.dsh-plus-env-trailing{display:inline-flex;align-items:center;gap:6px;min-width:0}
+`
+
+        function folderLabel(path) {
+          const parts = String(path).split(/[\\/]/).filter(part => part !== '')
+          return parts.length === 0 ? String(path) : parts[parts.length - 1]
+        }
+
+        function gitStatusRow({ key, title, icon, content, trailing = null }) {
+          return h('div', {
+            key,
+            'data-session-panel-row': '',
+            className: 'dsh-plus-env-git',
+            title,
+          },
+            h('span', { 'data-row-part': 'body' },
+              h('span', { 'data-row-part': 'icon', 'aria-hidden': 'true' }, h(icon, { size: 16 })),
+              h('span', { 'data-row-part': 'content' }, content)),
+            trailing === null ? null : h('span', { 'data-row-part': 'trailing', className: 'dsh-plus-env-trailing' }, trailing))
+        }
+
+        function GitStatusSection({ sessionId, useWorkspaces, useEnvironments, useProjection, useSessions, t }) {
+          const features = useStore(featuresStore)
+          const enabled = features.gitStatus !== false
+          const createdIn = useSessions(snapshot => snapshot.byId[sessionId]?.cwd)
+          const current = useProjection('workingDirectory')
+          const workspacePath = useWorkspaces(snapshot => snapshot.items.find(item => item.sessionIds.includes(sessionId))?.path)
+          const environmentId = useWorkspaces(snapshot => snapshot.items.find(item => item.sessionIds.includes(sessionId))?.defaultEnvironmentId)
+          const resources = useEnvironments(list => list.find(row => row.environmentId === environmentId)?.resources)
+          const folders = useMemo(() => {
+            const list = []
+            const add = value => {
+              if (typeof value === 'string' && value !== '' && !list.includes(value)) list.push(value)
+            }
+            add(current)
+            add(createdIn)
+            add(workspacePath)
+            for (const resource of resources ?? []) if (resource?.kind === 'dir') add(resource.path)
+            return list
+          }, [createdIn, current, workspacePath, resources])
+          const [state, setState] = useState({ statuses: {}, error: null })
+          const requestRef = useRef(0)
+          const refresh = useCallback(async () => {
+            if (!enabled || folders.length === 0) return
+            const requestId = ++requestRef.current
+            try {
+              const result = await api('/git-status', { method: 'POST', body: { paths: folders } })
+              if (requestId !== requestRef.current) return
+              const statuses = {}
+              for (const status of result?.statuses ?? []) {
+                if (typeof status?.path === 'string') statuses[status.path] = status
+              }
+              setState({ statuses, error: null })
+            } catch (error) {
+              if (requestId !== requestRef.current) return
+              setState({ statuses: {}, error })
+            }
+          }, [enabled, folders])
+          useEffect(() => {
+            if (!enabled || folders.length === 0) return undefined
+            void refresh()
+            const onFocus = () => { void refresh() }
+            const onVisibility = () => { if (document.visibilityState === 'visible') void refresh() }
+            window.addEventListener('focus', onFocus)
+            document.addEventListener('visibilitychange', onVisibility)
+            return () => {
+              requestRef.current += 1
+              window.removeEventListener('focus', onFocus)
+              document.removeEventListener('visibilitychange', onVisibility)
+            }
+          }, [refresh])
+          if (!enabled || folders.length === 0) return null
+          const style = h('style', { key: 'dsh-plus-env-git-style' }, ENV_GIT_CSS)
+          if (state.error !== null) {
+            return h(React.Fragment, null,
+              style,
+              gitStatusRow({
+                key: 'error',
+                title: `${t('gitStatus.unavailable')}\n${state.error.message}`,
+                icon: IconWarningTriangleOutlineRegular,
+                content: t('gitStatus.unavailable'),
+              }))
+          }
+          return h(React.Fragment, null,
+            style,
+            ...folders.map(path => {
+              const status = state.statuses[path]
+              if (status === undefined) {
+                return gitStatusRow({
+                  key: path,
+                  title: path,
+                  icon: IconGitBranchOutlineRegular,
+                  content: folderLabel(path),
+                  trailing: h('span', { className: 'dsh-plus-env-note' }, t('gitStatus.checking')),
+                })
+              }
+              if (status.state !== 'repo') {
+                const notRepo = status.state === 'not-repo'
+                return gitStatusRow({
+                  key: path,
+                  title: notRepo ? `${path}\n${t('gitStatus.notRepository')}` : `${path}\n${status.message ?? t('gitStatus.error')}`,
+                  icon: notRepo ? IconFolderCloseRegular : IconWarningTriangleOutlineRegular,
+                  content: folderLabel(path),
+                  trailing: h('span', { className: 'dsh-plus-env-note' }, notRepo ? t('gitStatus.notRepository') : t('gitStatus.error')),
+                })
+              }
+              const branch = status.detached
+                ? (typeof status.oid === 'string' && status.oid !== '(initial)' ? status.oid.slice(0, 7) : t('gitStatus.detached'))
+                : (status.branch ?? '')
+              const tooltip = [path]
+              if (branch !== '') tooltip.push(`${t('gitStatus.branch')}: ${branch}`)
+              if (status.upstream) {
+                tooltip.push(`${t('gitStatus.upstream')}: ${status.upstream} (${t('gitStatus.ahead')} ${status.ahead ?? 0}, ${t('gitStatus.behind')} ${status.behind ?? 0})`)
+              }
+              const additions = typeof status.additions === 'number' ? status.additions : null
+              const deletions = typeof status.deletions === 'number' ? status.deletions : null
+              tooltip.push(additions === null || deletions === null
+                ? `${t('gitStatus.changes')}: ${t('gitStatus.unavailable')}`
+                : `${t('gitStatus.changes')}: +${additions} −${deletions}`)
+              tooltip.push(`${t('gitStatus.modified')}: ${status.modified ?? 0}, ${t('gitStatus.untracked')}: ${status.untracked ?? 0}`)
+              if (status.root) tooltip.push(`${t('gitStatus.root')}: ${status.root}`)
+              if (status.worktree) tooltip.push(`${t('gitStatus.worktree')}: ${status.worktree}`)
+              if (status.lastCommit) tooltip.push(`${t('gitStatus.lastCommit')}: ${status.lastCommit.hash} ${status.lastCommit.subject}`)
+              const distance = []
+              if ((status.ahead ?? 0) > 0) distance.push(`↑${status.ahead}`)
+              if ((status.behind ?? 0) > 0) distance.push(`↓${status.behind}`)
+              return gitStatusRow({
+                key: path,
+                title: tooltip.join('\n'),
+                icon: IconGitBranchOutlineRegular,
+                content: folderLabel(path),
+                trailing: [
+                  branch === '' ? null : h('span', { key: 'branch', className: 'dsh-plus-env-branch' }, branch),
+                  distance.length === 0 ? null : h('span', { key: 'distance', className: 'dsh-plus-env-ab' }, distance.join(' ')),
+                  additions === null || deletions === null
+                    ? h('span', { key: 'diff', className: 'dsh-plus-env-note' }, '+? −?')
+                    : h('span', { key: 'diff', className: 'dsh-plus-env-diff' },
+                      h('span', { className: 'dsh-plus-env-added' }, `+${additions}`),
+                      h('span', { className: 'dsh-plus-env-deleted' }, `−${deletions}`)),
+                  (status.untracked ?? 0) > 0 ? h('span', { key: 'untracked', className: 'dsh-plus-env-note' }, `?${status.untracked}`) : null,
+                ],
+              })
+            }))
+        }
+
+        ctx.slots.inject('conversation.session.panel.section', () => ctx.slots.register({
+          name: 'conversation.session.panel.section',
+          id: 'dsh-plus-git',
+          order: 50,
+          label: () => t('gitStatus.title'),
+          locale: NS,
+          inject: () => ({ hooks: { environments: ctx.workspaces.environments } }),
+        }, GitStatusSection))
 
         ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section',

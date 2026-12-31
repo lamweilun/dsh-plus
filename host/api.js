@@ -11,6 +11,7 @@ import {
   writeInstructions,
 } from './files.js'
 import { FEATURE_LABELS, FeaturesError, featureEnabled, saveFeatures } from './features.js'
+import { GitStatusError, readGitStatuses } from './git.js'
 import { MemoryVaultError } from './memory.js'
 import { MemorySettingsError, memorySettingsEditor, saveMemorySettings } from './memory-settings.js'
 import { RemoteAccessError } from './remote.js'
@@ -25,6 +26,7 @@ const ROLE_BODY_LIMIT = 256 * 1024
 const REMOTE_BODY_LIMIT = 4096
 const QR_BODY_LIMIT = 16 * 1024
 const FEATURE_BODY_LIMIT = 4096
+const GIT_STATUS_BODY_LIMIT = 256 * 1024
 const MEMORY_BODY_LIMIT = 4096
 const MEMORY_ENTRY_BODY_LIMIT = 512 * 1024
 const SKILL_BODY_LIMIT = 2 * 1024 * 1024
@@ -205,6 +207,14 @@ export function createApiHandler(ctx, config, remoteAccess, memoryVault) {
           return
         }
         return methodNotAllowed(res, 'POST')
+      }
+      if (pathname === `${PREFIX}/git-status`) {
+        if (featureDisabled(res, config, 'gitStatus')) return
+        if (req.method !== 'POST') return methodNotAllowed(res, 'POST')
+        if (!isJson(req)) return sendFailure(res, 415, 'request/content-type', 'Use application/json.')
+        const body = await readJson(req, GIT_STATUS_BODY_LIMIT)
+        sendJson(res, 200, await readGitStatuses(body))
+        return
       }
       if (pathname === `${PREFIX}/session/delete`) {
         if (featureDisabled(res, config, 'sessionDelete')) return
@@ -447,7 +457,7 @@ export function createApiHandler(ctx, config, remoteAccess, memoryVault) {
       }
       return sendFailure(res, 404, 'not-found', 'Unknown dsh-plus route.')
     } catch (error) {
-      if (error instanceof FilesError || error instanceof RouteError || error instanceof RolesError || error instanceof RemoteAccessError || error instanceof FeaturesError || error instanceof MemoryVaultError || error instanceof MemorySettingsError || error instanceof RenameError) {
+      if (error instanceof FilesError || error instanceof RouteError || error instanceof RolesError || error instanceof RemoteAccessError || error instanceof FeaturesError || error instanceof GitStatusError || error instanceof MemoryVaultError || error instanceof MemorySettingsError || error instanceof RenameError) {
         sendFailure(res, error.status, error.code, error.message)
         return
       }

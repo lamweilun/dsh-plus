@@ -1,6 +1,6 @@
 # DSH Plus
 
-DSH Plus is a plugin for DeepSeek Harness Desktop (DSH). It adds eight optional tools to your local DSH profile: remote access from another device, a memory vault the assistant can use across sessions, a visual editor for your skills, and more.
+DSH Plus is a plugin for DeepSeek Harness Desktop (DSH). It adds nine optional tools to your local DSH profile: remote access from another device, a memory vault the assistant can use across sessions, a visual editor for your skills, and more.
 
 | Feature switches | AI Rename | Global behaviour |
 | --- | --- | --- |
@@ -15,6 +15,7 @@ DSH Plus is a plugin for DeepSeek Harness Desktop (DSH). It adds eight optional 
 All features are on by default and can be switched off in **Settings → DSH Plus**. Turning a feature off hides its settings page and tools, but keeps its saved data.
 
 - **AI Rename.** Choose **Rename with AI…** in the session context menu and the configured model writes a short title for you. Set the model in **Settings → AI Rename**. An optional switch renames a session on its first prompt.
+- **Git status.** A Git section in the Session panel lists the Session's current working directory, creation folder, and Workspace folders with branch, ahead/behind, added/deleted lines, and untracked count. Rows refresh when the panel opens, the folder list changes, or the window regains focus. Folders outside a repository say so.
 - **Global behaviour.** Read and edit your global instructions file, `$DSH_HOME/AGENTS.md` (usually `~/.dsh/AGENTS.md`), from **Settings → Global behaviour**. Only the Standard, PTC, and Creator presets load this file.
 - **Memory vault.** A local notebook the assistant saves notes to with `memory_save`, then finds again in later sessions with `memory_search` and `memory_read`. Relevant notes are added to the prompt automatically. It can also save notes on its own: after a quiet turn, a configured model summarizes the new conversation; when DSH compacts history, the compaction summary is saved. The session's first human message is included when selecting notes for injection. Review, edit, or clear notes, and turn automatic saving and reading on or off, in **Settings → Memory vault**.
 - **Remote access.** Use DSH from another device on your LAN or Tailscale. Go to **Settings → Remote access** in the Desktop app and click **Enable remote access**. The listener stays off until you start it. Anyone who signs in gets full owner access, so prefer Tailscale; plain LAN HTTP is not encrypted.
@@ -45,6 +46,7 @@ The new pages appear under **Settings**. Delete and rename actions appear in the
 - **Deleting a session is permanent.** Memory notes are kept, and forks are not deleted.
 - **Memory notes are plain text.** They live locally and can end up in session logs when injected.
 - **Remote access gives full owner access.** Turning it off closes the listener but does not sign out devices already signed in; sign them out from **Settings → Remote connection** in a remote browser.
+- **Git status is read on demand.** It runs `git` on the Host when the panel opens, the folder list changes, or the window regains focus; it does not watch folders in the background. It reads local Host directories only, not a remote execution host, and does not use a Session sandbox. `git` must be on `PATH`.
 
 See [docs/DETAIL.md](docs/DETAIL.md) for the full behavior and limits.
 
@@ -69,16 +71,16 @@ for file in host/*.js; do node --check "$file"; done
 node --test test/
 ```
 
-The tests cover the memory vault and AI Rename. Reload the plugin in DSH Desktop to try your changes.
+The tests cover the memory vault, AI Rename, and git status. Reload the plugin in DSH Desktop to try your changes.
 
 Feature settings are ordered alphabetically by display name. Keep the feature keys and section order values in `client.js`, the feature defaults and labels in `host/features.js`, and the feature lists in the README, docs, and locale in the same order. See [docs/DETAIL.md](docs/DETAIL.md#maintenance).
 
 ## Project layout
 
-- `host/`: plugin code that runs in DSH (features, remote access, memory, roles, AI Rename, diagrams).
-- `client.js`: settings pages, menus, and the diagram renderer.
+- `host/`: plugin code that runs in DSH (features, remote access, memory, roles, AI Rename, diagrams, git status).
+- `client.js`: settings pages, menus, the diagram renderer, and the Git status section.
 - `docs/DETAIL.md`: full behavior, limits, and API details.
-- `test/`: focused tests for the memory vault and AI Rename.
+- `test/`: focused tests for the memory vault, AI Rename, and git status.
 - `assets/`: screenshots and icon.
 
 ## License

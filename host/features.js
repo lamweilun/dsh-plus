@@ -1,6 +1,7 @@
 // Keep alphabetical to match the Settings order; see docs/DETAIL.md#maintenance.
 export const FEATURE_DEFAULTS = Object.freeze({
   aiRename: true,
+  gitStatus: true,
   globalBehaviour: true,
   memoryVault: true,
   remoteAccess: true,
@@ -12,6 +13,7 @@ export const FEATURE_DEFAULTS = Object.freeze({
 
 export const FEATURE_LABELS = Object.freeze({
   aiRename: 'AI rename',
+  gitStatus: 'git status',
   globalBehaviour: 'global behaviour',
   memoryVault: 'memory vault',
   remoteAccess: 'remote access',
