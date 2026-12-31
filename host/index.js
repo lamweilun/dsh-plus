@@ -4,11 +4,18 @@ import { FEATURE_DEFAULTS, featureEnabled } from './features.js'
 import { createRemoteAccess } from './remote.js'
 import { registerDiagramGuidance } from './diagrams.js'
 import { registerMemoryVault } from './memory.js'
+import { registerAutoRename } from './rename.js'
 import { registerRoleTool } from './roles.js'
 
 export const inject = ['webServer', 'connection', 'connection:authentication']
 export const Config = z.object({
   roles: z.array(z.any()).default([]).volatile(),
+  aiRename: z.object({
+    provider: z.string().default(''),
+    model: z.string().default(''),
+    reasoningEffort: z.string().default(''),
+    firstPrompt: z.boolean().default(false),
+  }).default({}).volatile(),
   features: z.object(Object.fromEntries(
     Object.entries(FEATURE_DEFAULTS).map(([key, value]) => [key, z.boolean().default(value)]),
   )).default({}).volatile(),
@@ -25,6 +32,7 @@ export function apply(ctx, config) {
   const roleTools = registerRoleTool(ctx, saved)
   registerDiagramGuidance(ctx, saved)
   const memoryVault = registerMemoryVault(ctx, saved)
+  registerAutoRename(ctx, saved)
   let roleToolEnabled = featureEnabled(saved, 'subagentRoles')
   ctx.effect(() => ctx.on('loader/volatile-update', paths => {
     const featuresChanged = paths.some(path => path[0] === 'features')

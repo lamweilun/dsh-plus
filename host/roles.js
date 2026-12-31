@@ -252,16 +252,17 @@ function errorMessage(error) {
   return error instanceof Error ? error.message : String(error)
 }
 
-async function modelOptions(ctx) {
+/**
+ * List the provider model catalog with per-provider failures.
+ * @param ctx - Host context.
+ * @returns Providers, models by provider id, and model load failures.
+ */
+export async function modelCatalog(ctx) {
   const llm = ctx.get('llm')
-  const agentPresets = ctx.get('agentPresets')
-  if (llm === undefined || agentPresets === undefined) {
-    throw new RolesError('roles/unavailable', 'The model catalog or agent preset registry is unavailable.', 503)
+  if (llm === undefined) {
+    throw new RolesError('roles/unavailable', 'The model catalog is unavailable.', 503)
   }
-  const [presets, providers] = await Promise.all([
-    agentPresets.list(),
-    Promise.resolve(llm.listProviders()),
-  ])
+  const providers = await Promise.resolve(llm.listProviders())
   const models = {}
   const modelErrors = {}
   await Promise.all(providers.map(async provider => {
@@ -277,15 +278,29 @@ async function modelOptions(ctx) {
     }
   }))
   return {
+    providers: providers.map(provider => ({ id: provider.id, name: provider.name })),
+    models,
+    modelErrors,
+  }
+}
+
+async function modelOptions(ctx) {
+  const agentPresets = ctx.get('agentPresets')
+  if (agentPresets === undefined) {
+    throw new RolesError('roles/unavailable', 'The model catalog or agent preset registry is unavailable.', 503)
+  }
+  const [presets, catalog] = await Promise.all([
+    agentPresets.list(),
+    modelCatalog(ctx),
+  ])
+  return {
     presets: presets.map(preset => ({
       id: preset.id,
       ...(preset.name === undefined ? {} : { name: preset.name }),
       ...(preset.description === undefined ? {} : { description: preset.description }),
       ...(preset.broken === undefined ? {} : { broken: preset.broken }),
     })),
-    providers: providers.map(provider => ({ id: provider.id, name: provider.name })),
-    models,
-    modelErrors,
+    ...catalog,
   }
 }
 

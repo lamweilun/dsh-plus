@@ -3,15 +3,17 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
+    const { IconTrashOutlineRegular } = require('@deepseek-ai/dsh-client-ui-primitives/client')
     const { useCallback, useEffect, useMemo, useRef, useState } = React
     const NS = 'dshPlus'
     const API = '/dsh-plus/api'
-    const FEATURE_KEYS = ['remoteAccess', 'sessionDelete', 'globalBehaviour', 'skillCatalog', 'subagentRoles', 'richDiagrams', 'memoryVault']
+    const FEATURE_KEYS = ['remoteAccess', 'sessionDelete', 'aiRename', 'globalBehaviour', 'skillCatalog', 'subagentRoles', 'richDiagrams', 'memoryVault']
 
     const en = {
       sections: {
         plus: 'DSH Plus',
         remoteAccess: 'Remote access',
+        aiRename: 'AI Rename',
         globalBehaviour: 'Global behaviour',
         skills: 'Skill catalog',
         subagentRoles: 'Subagent roles',
@@ -36,7 +38,11 @@ window.__ModuleLoader__.load({
           },
           sessionDelete: {
             name: 'Session delete',
-            description: 'Add “Delete session…” to the session context menu. Deletion is permanent.',
+            description: 'Add a delete button to the session header and “Delete session…” to the session context menu. Deletion is permanent.',
+          },
+          aiRename: {
+            name: 'AI Rename',
+            description: 'Add “Rename with AI…” to the session context menu. It asks the configured model for a short title based on the conversation.',
           },
           globalBehaviour: {
             name: 'Global behaviour',
@@ -133,6 +139,8 @@ window.__ModuleLoader__.load({
         effortDefault: 'Model default',
         enabled: 'Enabled',
         roleId: 'Role id',
+        collapse: 'Collapse role',
+        expand: 'Expand role',
         remove: 'Remove',
         save: 'Save roles',
         saving: 'Saving…',
@@ -159,6 +167,30 @@ window.__ModuleLoader__.load({
         addTool: 'Add',
         toolInvalid: 'Use a plain tool name. run_code cannot be denied.',
         toolsLimit: 'A role can deny at most 100 tools.',
+      },
+      aiRename: {
+        title: 'AI Rename',
+        description: 'Choose the model and reasoning effort used when “Rename with AI…” titles a session. The model reads a bounded excerpt of the conversation and returns a short title.',
+        primaryModel: 'Session’s primary model',
+        model: 'Model',
+        effort: 'Reasoning effort',
+        effortDefault: 'Model default',
+        provider: 'Provider',
+        selectModel: 'Select a model',
+        save: 'Save model',
+        saving: 'Saving…',
+        reload: 'Reload',
+        saved: 'AI Rename settings saved.',
+        saveFailed: 'AI Rename settings could not be saved.',
+        failed: 'AI Rename settings could not be loaded.',
+        modelFailures: 'Some model catalogs could not be loaded: {providers}.',
+        effortFailed: 'The model’s reasoning efforts could not be loaded.',
+        currentEffort: '{effort} (unavailable)',
+        missing: '{value} (missing)',
+        hint: 'With no model chosen, AI Rename uses the model recorded in the session and its lowest supported reasoning effort. Choosing a model here overrides that for AI Rename only.',
+        firstPrompt: 'Rename automatically on the first prompt',
+        firstPromptHint: 'When a session gets its first human prompt, AI Rename runs immediately. Subagent sessions and seeded or forked history are skipped.',
+        done: 'Renamed to “{title}”.',
       },
       remote: {
         title: 'Remote access',
@@ -228,6 +260,7 @@ window.__ModuleLoader__.load({
       },
       menu: {
         deleteSession: 'Delete session…',
+        aiRename: 'Rename with AI…',
       },
       deleteSession: {
         title: 'Delete session?',
@@ -454,9 +487,17 @@ window.__ModuleLoader__.load({
         h('path', { d: 'M8 8.5h8M8 12h8M8 15.5h5' }))
     }
 
+    function AiRenameIcon({ size = 16 }) {
+      return iconSvg(size,
+        h('path', { d: 'M4 6h9M4 10h6M4 14h4' }),
+        h('path', { d: 'M14.5 4l1.2 2.8L18.5 8l-2.8 1.2L14.5 12l-1.2-2.8L10.5 8l2.8-1.2z' }),
+        h('path', { d: 'M15 14.5l.8 1.7 1.7.8-1.7.8-.8 1.7-.8-1.7-1.7-.8 1.7-.8z' }))
+    }
+
     const FEATURE_ICONS = {
       remoteAccess: RemoteAccessIcon,
       sessionDelete: SessionDeleteIcon,
+      aiRename: AiRenameIcon,
       globalBehaviour: GlobalBehaviourIcon,
       skillCatalog: SkillCatalogIcon,
       subagentRoles: SubagentRolesIcon,
@@ -493,6 +534,11 @@ window.__ModuleLoader__.load({
 .dsh-plus-empty{margin:0;font-size:14px;line-height:22px;color:var(--dsw-alias-label-secondary)}
 .dsh-plus-role{border:0.5px solid var(--dsw-alias-border-l1);border-radius:12px;background:var(--dsw-alias-bg-layer-1);padding:16px;display:flex;flex-direction:column;gap:12px}
 .dsh-plus-role-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.dsh-plus-role-title{display:flex;align-items:center;gap:8px;min-width:0}
+.dsh-plus-role-body{display:flex;flex-direction:column;gap:12px}
+.dsh-plus-role-toggle{appearance:none;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:22px;height:22px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}
+.dsh-plus-role-toggle:hover{background:var(--dsw-alias-bg-layer-2)}
+.dsh-plus-role-toggle:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
 .dsh-plus-role-id{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:var(--dsw-alias-label-secondary)}
 .dsh-plus-field{display:flex;flex-direction:column;gap:4px;min-width:0}
 .dsh-plus-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:12px}
@@ -523,6 +569,9 @@ window.__ModuleLoader__.load({
 .dsh-plus-qr-layout{display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start}
 .dsh-plus-qr-meta{display:flex;flex-direction:column;gap:8px;min-width:220px;flex:1}
 .dsh-plus-overlay{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:24px;background:color-mix(in srgb,var(--dsw-alias-bg-base) 65%,transparent);pointer-events:auto}
+.dsh-plus-header-delete{appearance:none;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-state-error-primary);cursor:pointer}
+.dsh-plus-header-delete:hover{background:var(--dsw-alias-bg-layer-2)}
+.dsh-plus-header-delete:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
 .dsh-plus-dialog{width:min(460px,100%);box-sizing:border-box;border:0.5px solid var(--dsw-alias-border-l2);border-radius:14px;background:var(--dsw-alias-bg-overlay);color:var(--dsw-alias-label-primary);padding:20px;display:flex;flex-direction:column;gap:14px}
 .dsh-plus-dialog-title{margin:0;font-size:16px;font-weight:500;line-height:24px}
 .dsh-plus-dialog-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px}
@@ -1520,16 +1569,32 @@ window.__ModuleLoader__.load({
       return choices
     }
 
-    function RoleCard({ role, options, t, saving, toolsState, loadTools, onChange, onRemove }) {
+    const ROLE_COLLAPSED_KEY = 'dsh-plus:role-collapsed:'
+    function readRoleCollapsed(id) {
+      try {
+        return window.localStorage.getItem(`${ROLE_COLLAPSED_KEY}${id}`) !== '0'
+      } catch {
+        return true
+      }
+    }
+    function writeRoleCollapsed(id, collapsed) {
+      try {
+        window.localStorage.setItem(`${ROLE_COLLAPSED_KEY}${id}`, collapsed ? '1' : '0')
+      } catch {
+        return
+      }
+    }
+
+    function useModelEfforts(provider, model, endpoint) {
       const [efforts, setEfforts] = useState({ phase: 'idle', data: null, error: null })
       useEffect(() => {
-        if (!role.provider || !role.model) {
+        if (!provider || !model) {
           setEfforts({ phase: 'idle', data: null, error: null })
           return undefined
         }
         let cancelled = false
         setEfforts({ phase: 'loading', data: null, error: null })
-        api(`/subagent-roles?provider=${encodeURIComponent(role.provider)}&model=${encodeURIComponent(role.model)}`)
+        api(`${endpoint}?provider=${encodeURIComponent(provider)}&model=${encodeURIComponent(model)}`)
           .then(data => {
             if (!cancelled) setEfforts({ phase: 'ready', data, error: null })
           })
@@ -1537,7 +1602,12 @@ window.__ModuleLoader__.load({
             if (!cancelled) setEfforts({ phase: 'error', data: null, error })
           })
         return () => { cancelled = true }
-      }, [role.provider, role.model])
+      }, [provider, model, endpoint])
+      return efforts
+    }
+
+    function RoleCard({ role, options, t, saving, toolsState, loadTools, onChange, onRemove, collapsed, onToggleCollapsed }) {
+      const efforts = useModelEfforts(role.provider, role.model, '/subagent-roles')
 
       const [toolDraft, setToolDraft] = useState('')
       const [toolFailure, setToolFailure] = useState(null)
@@ -1633,7 +1703,18 @@ window.__ModuleLoader__.load({
       })
       return h('div', { className: 'dsh-plus-role' },
         h('div', { className: 'dsh-plus-role-head' },
-          h('h3', { className: 'dsh-plus-item-name' }, role.name.length > 0 ? role.name : t('roles.newRole')),
+          h('div', { className: 'dsh-plus-role-title' },
+            h('button', {
+              type: 'button',
+              className: 'dsh-plus-role-toggle',
+              'aria-expanded': !collapsed,
+              'aria-label': t(collapsed ? 'roles.expand' : 'roles.collapse'),
+              title: t(collapsed ? 'roles.expand' : 'roles.collapse'),
+              disabled: saving,
+              onClick: onToggleCollapsed,
+            },
+              iconSvg(14, h('path', { d: collapsed ? 'M9 6l6 6-6 6' : 'M6 9l6 6 6-6' }))),
+            h('h3', { className: 'dsh-plus-item-name' }, role.name.length > 0 ? role.name : t('roles.newRole'))),
           h('div', { className: 'dsh-plus-actions' },
             role.id === undefined ? null : h('span', { className: 'dsh-plus-role-id' }, `${t('roles.roleId')}: ${role.id}`),
             h('button', {
@@ -1642,6 +1723,7 @@ window.__ModuleLoader__.load({
               disabled: saving,
               onClick: onRemove,
             }, t('roles.remove')))),
+        collapsed ? null : h('div', { className: 'dsh-plus-role-body' },
         h('div', { className: 'dsh-plus-grid' },
           h('label', { className: 'dsh-plus-field' },
             h('span', labelProps(t('roles.name'))),
@@ -1765,7 +1847,7 @@ window.__ModuleLoader__.load({
             disabled: saving,
             onChange: event => { onChange({ ...role, enabled: event.target.checked }) },
           }),
-          t('roles.enabled')))
+          t('roles.enabled'))))
     }
 
     function SubagentRoleSection({ t }) {
@@ -1816,7 +1898,11 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         if (state.phase !== 'ready' || state.data === null) return
-        const rows = state.data.roles.map(role => ({ ...role, _key: role.id }))
+        const rows = state.data.roles.map(role => ({
+          ...role,
+          _key: role.id,
+          _collapsed: readRoleCollapsed(role.id),
+        }))
         setDraft(rows)
         setBaseline(JSON.stringify(rows.map(rolePayload)))
         setNote(null)
@@ -1831,10 +1917,11 @@ window.__ModuleLoader__.load({
         const provider = data.providers[0]?.id ?? ''
         const model = data.models[provider]?.[0]?.id ?? ''
         nextKey.current += 1
+        const key = `new-${nextKey.current}`
         setDraft(current => [
           ...current,
           {
-            _key: `new-${nextKey.current}`,
+            _key: key,
             name: '',
             description: '',
             enabled: true,
@@ -1842,6 +1929,7 @@ window.__ModuleLoader__.load({
             provider,
             model,
             denyTools: [],
+            _collapsed: false,
           },
         ])
         setNote(null)
@@ -1856,7 +1944,15 @@ window.__ModuleLoader__.load({
         try {
           const result = await api('/subagent-roles', { method: 'POST', body: { roles: payload } })
           if (!Array.isArray(result?.roles)) throw requestError('roles/invalid', 'The Host returned an invalid role list.', 0)
-          const rows = result.roles.map(role => ({ ...role, _key: role.id }))
+          const rows = result.roles.map((role, index) => ({
+            ...role,
+            _key: role.id,
+            _collapsed: draft[index]?._collapsed ?? true,
+          }))
+          rows.forEach((row, index) => {
+            const previous = draft[index]
+            if (previous !== undefined && previous.id === undefined) writeRoleCollapsed(row.id, row._collapsed)
+          })
           setDraft(rows)
           setBaseline(JSON.stringify(rows.map(rolePayload)))
           setNote(t('roles.saved'))
@@ -1908,6 +2004,12 @@ window.__ModuleLoader__.load({
             saving,
             toolsState: toolsByPreset[role.agentPreset],
             loadTools: loadPresetTools,
+            collapsed: role._collapsed,
+            onToggleCollapsed: () => {
+              const next = !role._collapsed
+              setDraft(current => current.map(row => row._key === role._key ? { ...row, _collapsed: next } : row))
+              if (role.id !== undefined) writeRoleCollapsed(role.id, next)
+            },
             onChange: next => {
               setDraft(current => current.map(row => row._key === role._key ? next : row))
               setNote(null)
@@ -1942,6 +2044,214 @@ window.__ModuleLoader__.load({
         failure === null ? null : h(ErrorNotice, {
           message: `${t('roles.saveFailed')} ${failure.message}`,
         }))
+    }
+
+    function AiRenameSection({ t }) {
+      const load = useCallback(() => api('/ai-rename'), [])
+      const { state, reload } = useLoader(load)
+      const [draft, setDraft] = useState(null)
+      const [baseline, setBaseline] = useState('')
+      const [saving, setSaving] = useState(false)
+      const [note, setNote] = useState(null)
+      const [failure, setFailure] = useState(null)
+      const [autoRename, setAutoRename] = useState(false)
+      const [autoSaving, setAutoSaving] = useState(false)
+      const [autoFailure, setAutoFailure] = useState(null)
+
+      useEffect(() => {
+        if (state.phase !== 'ready' || state.data === null) return
+        const preference = state.data.preference
+        const modelPreference = { provider: preference.provider, model: preference.model, reasoningEffort: preference.reasoningEffort }
+        setDraft(modelPreference)
+        setBaseline(JSON.stringify(modelPreference))
+        setAutoRename(preference.firstPrompt === true)
+        setNote(null)
+        setFailure(null)
+        setAutoFailure(null)
+      }, [state.phase, state.data])
+
+      const provider = draft?.provider ?? ''
+      const model = draft?.model ?? ''
+      const efforts = useModelEfforts(provider, model, '/ai-rename')
+
+      const data = state.data
+      const dirty = draft !== null && JSON.stringify(draft) !== baseline
+      const incomplete = provider.length > 0 && model.length === 0
+      const update = next => {
+        setDraft(next)
+        setNote(null)
+        setFailure(null)
+      }
+      const toggleAutoRename = async checked => {
+        if (autoSaving) return
+        setAutoRename(checked)
+        setAutoSaving(true)
+        setAutoFailure(null)
+        try {
+          const result = await api('/ai-rename/first-prompt', { method: 'POST', body: { firstPrompt: checked } })
+          const saved = result?.preference?.firstPrompt
+          if (typeof saved !== 'boolean') {
+            throw requestError('rename/invalid', 'The Host returned an invalid preference.', 0)
+          }
+          setAutoRename(saved)
+        } catch (error) {
+          setAutoRename(!checked)
+          setAutoFailure(error)
+        } finally {
+          setAutoSaving(false)
+        }
+      }
+      const save = async () => {
+        if (saving || !dirty || draft === null) return
+        setSaving(true)
+        setNote(null)
+        setFailure(null)
+        try {
+          const result = await api('/ai-rename', { method: 'POST', body: draft })
+          const preference = result?.preference
+          if (preference === undefined || typeof preference !== 'object') {
+            throw requestError('rename/invalid', 'The Host returned an invalid preference.', 0)
+          }
+          const modelPreference = { provider: preference.provider, model: preference.model, reasoningEffort: preference.reasoningEffort }
+          setDraft(modelPreference)
+          setBaseline(JSON.stringify(modelPreference))
+          setNote(t('aiRename.saved'))
+        } catch (error) {
+          setFailure(error)
+        } finally {
+          setSaving(false)
+        }
+      }
+
+      if (state.phase === 'error') {
+        return h('div', { className: 'dsh-plus-section' },
+          h(Styles),
+          h('h2', { className: 'dsh-plus-heading' }, t('aiRename.title')),
+          h('p', { className: 'dsh-plus-text' }, t('aiRename.description')),
+          h('div', { className: 'dsh-plus-card' },
+            h(ErrorNotice, { message: state.error?.message ?? t('aiRename.failed') }),
+            h('div', { className: 'dsh-plus-actions' },
+              h('button', { type: 'button', className: 'dsh-plus-button', onClick: () => { void reload() } }, t('common.retry')))))
+      }
+      if (data === null || draft === null) {
+        return h('div', { className: 'dsh-plus-section' },
+          h(Styles),
+          h('h2', { className: 'dsh-plus-heading' }, t('aiRename.title')),
+          h('p', { className: 'dsh-plus-text' }, t('aiRename.description')),
+          h('div', { className: 'dsh-plus-card' }, h('p', { className: 'dsh-plus-text' }, t('common.loading'))))
+      }
+      const modelErrorEntries = Object.entries(data.modelErrors ?? {})
+      const providerNames = new Map(data.providers.map(entry => [entry.id, entry.name]))
+      const providerChoices = [{ value: '', label: t('aiRename.primaryModel') }]
+      for (const entry of data.providers) providerChoices.push({ value: entry.id, label: entry.name })
+      if (provider.length > 0 && !data.providers.some(entry => entry.id === provider)) {
+        providerChoices.push({ value: provider, label: t('aiRename.missing', { value: provider }), disabled: true })
+      }
+      const modelChoices = provider.length === 0
+        ? [{ value: '', label: t('aiRename.primaryModel') }]
+        : roleSelectChoices(data.models[provider] ?? [], model, t('aiRename.missing', { value: model }))
+      if (provider.length > 0 && model.length === 0) {
+        modelChoices.unshift({ value: '', label: t('aiRename.selectModel'), disabled: true })
+      }
+      const effortChoices = [{ value: '', label: t('aiRename.effortDefault') }]
+      for (const effort of efforts.data?.efforts ?? []) effortChoices.push({ value: effort.id, label: effort.name })
+      if (
+        typeof draft.reasoningEffort === 'string'
+        && draft.reasoningEffort.length > 0
+        && !effortChoices.some(choice => choice.value === draft.reasoningEffort)
+      ) {
+        effortChoices.push({
+          value: draft.reasoningEffort,
+          label: t('aiRename.currentEffort', { effort: draft.reasoningEffort }),
+          disabled: true,
+        })
+      }
+      return h('div', { className: 'dsh-plus-section' },
+        h(Styles),
+        h('h2', { className: 'dsh-plus-heading' }, t('aiRename.title')),
+        h('p', { className: 'dsh-plus-text' }, t('aiRename.description')),
+        h('div', { className: 'dsh-plus-card' },
+          h('label', { className: 'dsh-plus-check' },
+            h('input', {
+              type: 'checkbox',
+              checked: autoRename,
+              disabled: autoSaving,
+              onChange: event => { void toggleAutoRename(event.target.checked) },
+            }),
+            t('aiRename.firstPrompt')),
+          h('p', { className: 'dsh-plus-text' }, t('aiRename.firstPromptHint')),
+          autoFailure === null ? null : h(ErrorNotice, { message: `${t('aiRename.saveFailed')} ${autoFailure.message}` })),
+        h('p', { className: 'dsh-plus-text' }, t('aiRename.hint')),
+        modelErrorEntries.length === 0
+          ? null
+          : h('div', { className: 'dsh-plus-notice' },
+            t('aiRename.modelFailures', { providers: modelErrorEntries.map(([id]) => providerNames.get(id) ?? id).join(', ') })),
+        data.providers.length === 0 ? h('div', { className: 'dsh-plus-notice' }, t('roles.noProviders')) : null,
+        h('div', { className: 'dsh-plus-card' },
+          h('div', { className: 'dsh-plus-grid' },
+            h('label', { className: 'dsh-plus-field' },
+              h('span', { className: 'dsh-plus-label' }, t('aiRename.provider')),
+              h('select', {
+                className: 'dsh-plus-select',
+                value: provider,
+                disabled: saving,
+                onChange: event => {
+                  const nextProvider = event.target.value
+                  update({
+                    provider: nextProvider,
+                    model: nextProvider.length === 0 ? '' : (data.models[nextProvider]?.[0]?.id ?? ''),
+                    reasoningEffort: '',
+                  })
+                },
+              }, providerChoices.map(choice => h('option', {
+                key: choice.value,
+                value: choice.value,
+                disabled: choice.disabled,
+              }, choice.label)))),
+            h('label', { className: 'dsh-plus-field' },
+              h('span', { className: 'dsh-plus-label' }, t('aiRename.model')),
+              h('select', {
+                className: 'dsh-plus-select',
+                value: model,
+                disabled: saving || provider.length === 0,
+                onChange: event => { update({ ...draft, model: event.target.value, reasoningEffort: '' }) },
+              }, modelChoices.map(choice => h('option', {
+                key: choice.value,
+                value: choice.value,
+                disabled: choice.disabled,
+              }, choice.label)))),
+            h('label', { className: 'dsh-plus-field' },
+              h('span', { className: 'dsh-plus-label' }, t('aiRename.effort')),
+              h('select', {
+                className: 'dsh-plus-select',
+                value: draft.reasoningEffort ?? '',
+                disabled: saving || provider.length === 0,
+                onChange: event => { update({ ...draft, reasoningEffort: event.target.value }) },
+              }, effortChoices.map(choice => h('option', {
+                key: choice.value,
+                value: choice.value,
+                disabled: choice.disabled,
+              }, choice.label))),
+              efforts.phase === 'loading'
+                ? h('span', { className: 'dsh-plus-label' }, t('common.loading'))
+                : efforts.phase === 'error'
+                  ? h('span', { className: 'dsh-plus-error', role: 'alert' }, t('aiRename.effortFailed'))
+                  : null)),
+          h('div', { className: 'dsh-plus-actions' },
+            h('button', {
+              type: 'button',
+              className: 'dsh-plus-button dsh-plus-button--primary',
+              disabled: saving || !dirty || incomplete,
+              onClick: () => { void save() },
+            }, saving ? t('aiRename.saving') : t('aiRename.save')),
+            h('button', {
+              type: 'button',
+              className: 'dsh-plus-button',
+              disabled: saving,
+              onClick: () => { setNote(null); setFailure(null); setAutoFailure(null); void reload() },
+            }, t('aiRename.reload'))),
+          note === null ? null : h('p', { className: 'dsh-plus-success', role: 'status' }, note),
+          failure === null ? null : h(ErrorNotice, { message: `${t('aiRename.saveFailed')} ${failure.message}` })))
     }
 
     function createStore(initial) {
@@ -2129,6 +2439,14 @@ window.__ModuleLoader__.load({
           locale: NS,
         }, SubagentRoleSection)
 
+        registerFeatureSection(ctx, 'aiRename', {
+          name: 'settings.section',
+          id: 'dsh-plus-ai-rename',
+          order: 35,
+          label: () => t('sections.aiRename'),
+          locale: NS,
+        }, AiRenameSection)
+
         registerFeatureSection(ctx, 'memoryVault', {
           name: 'settings.section',
           id: 'dsh-plus-memory-vault',
@@ -2142,6 +2460,7 @@ window.__ModuleLoader__.load({
         registerSettingsIcon(ctx, 'dsh-plus-global-behaviour', GlobalBehaviourIcon)
         registerSettingsIcon(ctx, 'dsh-plus-skills', SkillCatalogIcon)
         registerSettingsIcon(ctx, 'dsh-plus-subagent-roles', SubagentRolesIcon)
+        registerSettingsIcon(ctx, 'dsh-plus-ai-rename', AiRenameIcon)
         registerSettingsIcon(ctx, 'dsh-plus-memory-vault', MemoryVaultIcon)
 
         ctx.slots.inject('conversation.chat.markdown.fence', () => ctx.slots.register({
@@ -2855,6 +3174,29 @@ window.__ModuleLoader__.load({
                 }, state.busy ? sectionT('deleteSession.deleting') : sectionT('deleteSession.confirm'))))))
         }
 
+        function SessionHeaderDelete({ sessionId, useSessions, t: sectionT }) {
+          const features = useStore(featuresStore)
+          const displayTitle = useSessions(state => state.byId[sessionId]?.displayTitle)
+          if (features.sessionDelete === false) return null
+          const label = sectionT('menu.deleteSession')
+          return h(React.Fragment, null,
+            h(Styles),
+            h('button', {
+              type: 'button',
+              className: 'dsh-plus-header-delete',
+              'aria-label': label,
+              title: label,
+              onClick: () => {
+                deleteDialog.set({
+                  target: { sessionId, displayTitle: displayTitle ?? sessionId },
+                  phase: 'confirm',
+                  busy: false,
+                  error: null,
+                })
+              },
+            }, h(IconTrashOutlineRegular, { size: 14 })))
+        }
+
         ctx.effect(() => ctx.contextMenus.register({
           id: 'session.delete',
           target: 'session',
@@ -2876,12 +3218,50 @@ window.__ModuleLoader__.load({
           },
         }), 'dsh-plus: delete session menu')
 
+        ctx.effect(() => ctx.contextMenus.register({
+          id: 'session.aiRename',
+          target: 'session',
+          order: 210,
+          observe: () => [ctx.locale],
+          resolve: target => {
+            if (!featureOn('aiRename')) return []
+            return [{
+              id: 'rename-ai',
+              label: t('menu.aiRename'),
+              icon: { key: 'workspace.rename' },
+              run: async () => {
+                try {
+                  const result = await api('/session/ai-rename', {
+                    method: 'POST',
+                    body: { sessionId: target.sessionId },
+                  })
+                  try {
+                    await ctx.sessions.refresh()
+                  } catch {
+                    // The title event still reaches the open session; a list refresh failure is not a rename failure.
+                  }
+                  ctx.contextMenus.notify(t('aiRename.done', { title: result?.title ?? '' }), true)
+                } catch (error) {
+                  ctx.contextMenus.notify(error?.message ?? t('aiRename.failed'), false)
+                }
+              },
+            }]
+          },
+        }), 'dsh-plus: ai rename session menu')
+
         ctx.slots.inject('shell.overlay', () => ctx.slots.register({
           name: 'shell.overlay',
           id: 'dsh-plus-delete-dialog',
           order: 900,
           locale: NS,
         }, DeleteDialog))
+
+        ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
+          name: 'conversation.session.header.actions',
+          id: 'dsh-plus-delete-session',
+          order: 0,
+          locale: NS,
+        }, SessionHeaderDelete))
       },
     }
   },

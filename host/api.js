@@ -13,10 +13,12 @@ import {
 import { FEATURE_LABELS, FeaturesError, featureEnabled, saveFeatures } from './features.js'
 import { MemoryVaultError } from './memory.js'
 import { RemoteAccessError } from './remote.js'
+import { RenameError, renameEditor, renameSessionWithAi, saveFirstPrompt, saveRenamePreference } from './rename.js'
 import { RolesError, roleEditor, saveRoles } from './roles.js'
 
 const PREFIX = '/dsh-plus/api'
 const DELETE_BODY_LIMIT = 4096
+const RENAME_BODY_LIMIT = 4096
 const INSTRUCTIONS_BODY_LIMIT = 8 * 1024 * 1024
 const ROLE_BODY_LIMIT = 256 * 1024
 const REMOTE_BODY_LIMIT = 4096
@@ -233,6 +235,39 @@ export function createApiHandler(ctx, config, remoteAccess, memoryVault) {
         sendJson(res, 200, { deleted })
         return
       }
+      if (pathname === `${PREFIX}/session/ai-rename`) {
+        if (featureDisabled(res, config, 'aiRename')) return
+        if (req.method !== 'POST') return methodNotAllowed(res, 'POST')
+        if (!isJson(req)) return sendFailure(res, 415, 'request/content-type', 'Use application/json.')
+        const body = await readJson(req, RENAME_BODY_LIMIT)
+        if (typeof body.sessionId !== 'string' || body.sessionId.length === 0 || body.sessionId.length > 256) {
+          return sendFailure(res, 400, 'request/invalid', 'sessionId must be a nonempty string.')
+        }
+        sendJson(res, 200, await renameSessionWithAi(ctx, config, body.sessionId))
+        return
+      }
+      if (pathname === `${PREFIX}/ai-rename`) {
+        if (featureDisabled(res, config, 'aiRename')) return
+        if (req.method === 'GET') {
+          sendJson(res, 200, await renameEditor(ctx, config, url.searchParams))
+          return
+        }
+        if (req.method === 'POST') {
+          if (!isJson(req)) return sendFailure(res, 415, 'request/content-type', 'Use application/json.')
+          const body = await readJson(req, RENAME_BODY_LIMIT)
+          sendJson(res, 200, await saveRenamePreference(ctx, config, body))
+          return
+        }
+        return methodNotAllowed(res, 'GET, POST')
+      }
+      if (pathname === `${PREFIX}/ai-rename/first-prompt`) {
+        if (featureDisabled(res, config, 'aiRename')) return
+        if (req.method !== 'POST') return methodNotAllowed(res, 'POST')
+        if (!isJson(req)) return sendFailure(res, 415, 'request/content-type', 'Use application/json.')
+        const body = await readJson(req, RENAME_BODY_LIMIT)
+        sendJson(res, 200, await saveFirstPrompt(ctx, config, body))
+        return
+      }
       if (pathname === `${PREFIX}/instructions`) {
         if (featureDisabled(res, config, 'globalBehaviour')) return
         if (req.method === 'GET') {
@@ -388,7 +423,7 @@ export function createApiHandler(ctx, config, remoteAccess, memoryVault) {
       }
       return sendFailure(res, 404, 'not-found', 'Unknown dsh-plus route.')
     } catch (error) {
-      if (error instanceof FilesError || error instanceof RouteError || error instanceof RolesError || error instanceof RemoteAccessError || error instanceof FeaturesError || error instanceof MemoryVaultError) {
+      if (error instanceof FilesError || error instanceof RouteError || error instanceof RolesError || error instanceof RemoteAccessError || error instanceof FeaturesError || error instanceof MemoryVaultError || error instanceof RenameError) {
         sendFailure(res, error.status, error.code, error.message)
         return
       }

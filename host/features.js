@@ -1,6 +1,7 @@
 export const FEATURE_DEFAULTS = Object.freeze({
   remoteAccess: true,
   sessionDelete: true,
+  aiRename: true,
   globalBehaviour: true,
   skillCatalog: true,
   subagentRoles: true,
@@ -11,6 +12,7 @@ export const FEATURE_DEFAULTS = Object.freeze({
 export const FEATURE_LABELS = Object.freeze({
   remoteAccess: 'remote access',
   sessionDelete: 'session delete',
+  aiRename: 'AI rename',
   globalBehaviour: 'global behaviour',
   skillCatalog: 'skill catalog',
   subagentRoles: 'subagent roles',
