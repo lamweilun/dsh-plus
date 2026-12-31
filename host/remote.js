@@ -41,6 +41,31 @@ function objectValue(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
+function rawRemote(config) {
+  const value = config?.remote
+  if (value !== null && typeof value === 'object' && typeof value.get === 'function') {
+    const current = value.get()
+    return objectValue(current) ? current : {}
+  }
+  return objectValue(value) ? value : {}
+}
+
+/**
+ * Read the saved remote access connection.
+ * @param config - Saved plugin configuration.
+ * @returns Whether remote access should resume, plus the saved address and port.
+ */
+export function readRemotePreference(config) {
+  const raw = rawRemote(config)
+  const port = Number.isInteger(raw.port) && raw.port >= 1 && raw.port <= 65535 ? raw.port : 0
+  return {
+    persist: raw.persist === true,
+    enabled: raw.enabled === true,
+    address: typeof raw.address === 'string' ? raw.address : '',
+    port,
+  }
+}
+
 function headerValue(headers, name) {
   if (headers === undefined || headers === null) return undefined
   if (typeof headers.get === 'function') {
@@ -185,9 +210,10 @@ function rawResponseHead(statusCode, statusMessage, rawHeaders, overrides = {}) 
 }
 
 class RemoteAccess {
-  constructor(ctx, featureEnabled = () => true) {
+  constructor(ctx, featureEnabled = () => true, preference = () => ({ persist: false, enabled: false, address: '', port: 0 })) {
     this.ctx = ctx
     this.featureEnabled = featureEnabled
+    this.preference = preference
     this.server = undefined
     this.active = false
     this.current = undefined
@@ -213,12 +239,18 @@ class RemoteAccess {
    * @returns Owner-facing remote state.
    */
   status() {
+    const saved = this.preference()
     return {
       enabled: this.active,
       address: this.current ?? null,
       port: this.port ?? null,
       url: this.origin ?? null,
       addresses: listRemoteAddresses(),
+      persist: saved.persist,
+      saved: {
+        address: saved.address.length > 0 ? saved.address : null,
+        port: saved.port > 0 ? saved.port : null,
+      },
     }
   }
 
@@ -328,7 +360,7 @@ class RemoteAccess {
       void this.handleUpgrade(req, socket, head).catch(() => { socket.destroy() })
     })
     server.on('error', () => {
-      if (this.server === server) void this.stop()
+      if (this.server === server) void this.stop(false)
     })
     return server
   }
@@ -536,8 +568,49 @@ class RemoteAccess {
     return this.enqueue(() => this.startNow(body))
   }
 
-  stop() {
-    return this.enqueue(() => this.stopNow())
+  /**
+   * Resume the saved connection when the feature is on and the listener is off.
+   */
+  resume() {
+    return this.enqueue(async () => {
+      const saved = this.preference()
+      if (!this.featureEnabled() || !saved.persist || !saved.enabled || saved.address.length === 0 || this.active) return this.status()
+      return this.startNow({
+        address: saved.address,
+        ...(saved.port > 0 ? { port: saved.port } : {}),
+        confirmLanHttp: true,
+      })
+    })
+  }
+
+  setPersist(body) {
+    return this.enqueue(async () => {
+      if (!objectValue(body) || typeof body.persist !== 'boolean') {
+        throw new RemoteAccessError('remote/invalid', 'persist must be a boolean.')
+      }
+      if (body.persist) {
+        const saved = this.preference()
+        await this.savePreference({
+          persist: true,
+          enabled: this.active,
+          address: this.active ? this.current.address : saved.address,
+          port: this.active ? this.port : saved.port,
+        })
+      } else {
+        const saved = this.preference()
+        await this.savePreference({
+          persist: false,
+          enabled: false,
+          address: this.active ? this.current.address : saved.address,
+          port: this.active ? this.port : saved.port,
+        })
+      }
+      return this.status()
+    })
+  }
+
+  stop(remember = true) {
+    return this.enqueue(() => this.stopNow(remember))
   }
 
   enqueue(operation) {
@@ -621,6 +694,13 @@ class RemoteAccess {
       if (admission?.kind !== 'allow') {
         throw new RemoteAccessError('remote/advertise-failed', 'DSH did not authorize the advertised remote address.', 503)
       }
+      const persist = this.preference().persist
+      await this.savePreference({
+        persist,
+        enabled: persist,
+        address: address.address,
+        port: info.port,
+      })
       return this.status()
     } catch (error) {
       this.active = false
@@ -649,8 +729,11 @@ class RemoteAccess {
     }
   }
 
-  async stopNow() {
+  async stopNow(remember = true) {
     const server = this.server
+    const saved = this.preference()
+    const address = this.current?.address ?? saved.address
+    const port = this.port ?? saved.port
     this.active = false
     this.restoreAdvertised()
     this.server = undefined
@@ -677,6 +760,29 @@ class RemoteAccess {
     this.upstreams.clear()
     this.activeRequests = 0
     this.upstream = undefined
+    if (remember) {
+      const persist = this.preference().persist
+      await this.savePreference({
+        persist,
+        enabled: false,
+        address,
+        port,
+      })
+    }
+  }
+
+  async savePreference(next) {
+    const editor = this.ctx.get('configEditor')
+    const entry = this.ctx.fiber?.entry
+    if (editor === undefined || entry === undefined) return
+    try {
+      await editor.edit(entry, current => ({
+        ...current,
+        remote: { ...rawRemote(current), persist: next.persist, enabled: next.enabled, address: next.address, port: next.port },
+      }))
+    } catch (error) {
+      this.ctx.logger?.warn?.('dsh-plus: saving remote access state failed', error)
+    }
   }
 
   restoreAdvertised() {
@@ -720,7 +826,7 @@ class RemoteAccess {
   }
 
   async dispose() {
-    await this.stop()
+    await this.stop(false)
     this.offAuthorize?.()
     this.offAuthorize = undefined
   }
@@ -732,6 +838,6 @@ class RemoteAccess {
  * @param featureEnabled - Whether the Remote access feature is currently enabled.
  * @returns The controller.
  */
-export function createRemoteAccess(ctx, featureEnabled = () => true) {
-  return new RemoteAccess(ctx, featureEnabled)
+export function createRemoteAccess(ctx, featureEnabled = () => true, preference = () => ({ persist: false, enabled: false, address: '', port: 0 })) {
+  return new RemoteAccess(ctx, featureEnabled, preference)
 }

@@ -427,6 +427,15 @@ export function createApiHandler(ctx, config, remoteAccess, memoryVault) {
         sendJson(res, 200, remoteAccess.status())
         return
       }
+      if (pathname === `${PREFIX}/remote/persist`) {
+        if (featureDisabled(res, config, 'remoteAccess')) return
+        if (req.method !== 'POST') return methodNotAllowed(res, 'POST')
+        if (remoteAccess === undefined) return sendFailure(res, 503, 'remote/unavailable', 'Remote access is unavailable.')
+        if (!isJson(req)) return sendFailure(res, 415, 'request/content-type', 'Use application/json.')
+        const body = await readJson(req, REMOTE_BODY_LIMIT)
+        sendJson(res, 200, await remoteAccess.setPersist(body))
+        return
+      }
       if (pathname === `${PREFIX}/remote/qr`) {
         if (featureDisabled(res, config, 'remoteAccess')) return
         if (req.method !== 'POST') return methodNotAllowed(res, 'POST')

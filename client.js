@@ -205,6 +205,8 @@ window.__ModuleLoader__.load({
         recommended: 'Recommended',
         warningTitle: 'Remote browsers get full owner access',
         warning: 'A signed-in remote browser can read files, run commands, change settings and plugins, and use the launch-token link in DSH’s Remote connection page. This Desktop profile currently uses danger-full-access with approval never. Use Tailscale. Plain LAN HTTP is unencrypted.',
+        persistLabel: 'Keep remote access after restart',
+        persistHint: 'When on, this connection and its port resume automatically after DSH restarts. When off, they do not resume, but the address and port stay as next-time defaults.',
         lanConfirm: 'I understand that enabling this LAN address exposes full DSH owner access over unencrypted HTTP.',
         enable: 'Enable remote access',
         enabling: 'Starting…',
@@ -2807,6 +2809,7 @@ window.__ModuleLoader__.load({
               const [port, setPort] = useState('')
               const [lanConfirm, setLanConfirm] = useState(false)
               const [busy, setBusy] = useState(null)
+              const [persistBusy, setPersistBusy] = useState(false)
               const [failure, setFailure] = useState(null)
               const [qr, setQr] = useState(emptyQr)
               const [qrBusy, setQrBusy] = useState(false)
@@ -2846,9 +2849,22 @@ window.__ModuleLoader__.load({
                   return
                 }
                 if (!host.addresses.some(entry => entry.address === selected)) {
-                  setSelected(host.addresses[0].address)
+                  const savedAddress = host.saved?.address
+                  const preferred = savedAddress !== null && savedAddress !== undefined
+                    && host.addresses.some(entry => entry.address === savedAddress)
+                    ? savedAddress
+                    : host.addresses[0].address
+                  setSelected(preferred)
                 }
               }, [host, selected])
+
+              useEffect(() => {
+                if (host === undefined || host.enabled) return
+                const savedPort = host.saved?.port
+                setPort(current => current === '' && savedPort !== null && savedPort !== undefined
+                  ? String(savedPort)
+                  : current)
+              }, [host])
 
               useEffect(() => { setLanConfirm(false) }, [selected])
 
@@ -3008,6 +3024,24 @@ window.__ModuleLoader__.load({
                   setFailure(error)
                 } finally {
                   setBusy(null)
+                }
+              }
+
+              const togglePersist = async () => {
+                if (persistBusy || busy !== null || host === undefined) return
+                setPersistBusy(true)
+                setFailure(null)
+                setCopyNote(null)
+                try {
+                  await api('/remote/persist', {
+                    method: 'POST',
+                    body: { persist: host.persist !== true },
+                  })
+                  await reload()
+                } catch (error) {
+                  setFailure(error)
+                } finally {
+                  setPersistBusy(false)
                 }
               }
 
@@ -3263,6 +3297,20 @@ window.__ModuleLoader__.load({
                   h('strong', null, sectionT('remote.warningTitle')),
                   h('br'),
                   sectionT('remote.warning')),
+                h('div', { className: 'dsh-plus-feature' },
+                  h('div', { className: 'dsh-plus-feature-main' },
+                    h('div', { className: 'dsh-plus-feature-copy' },
+                      h('h3', { className: 'dsh-plus-item-name' }, sectionT('remote.persistLabel')),
+                      h('p', { className: 'dsh-plus-text' }, sectionT('remote.persistHint')))),
+                  h('button', {
+                    type: 'button',
+                    className: 'dsh-plus-switch',
+                    role: 'switch',
+                    'aria-checked': host.persist === true,
+                    'aria-label': sectionT('remote.persistLabel'),
+                    disabled: persistBusy || busy !== null,
+                    onClick: () => { void togglePersist() },
+                  })),
                 host.enabled
                   ? h('div', { className: 'dsh-plus-card' },
                     h('div', { className: 'dsh-plus-meta' },

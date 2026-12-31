@@ -1,7 +1,7 @@
 import z from '@deepseek-ai/schemastery'
 import { createApiHandler } from './api.js'
 import { FEATURE_DEFAULTS, featureEnabled } from './features.js'
-import { createRemoteAccess } from './remote.js'
+import { createRemoteAccess, readRemotePreference } from './remote.js'
 import { registerDiagramGuidance } from './diagrams.js'
 import { registerMemoryVault } from './memory.js'
 import { registerAutoRename } from './rename.js'
@@ -25,6 +25,12 @@ export const Config = z.object({
     model: z.string().default(''),
     reasoningEffort: z.string().default(''),
   }).default({}).volatile(),
+  remote: z.object({
+    persist: z.boolean().default(false),
+    enabled: z.boolean().default(false),
+    address: z.string().default(''),
+    port: z.natural().min(0).max(65535).default(0),
+  }).default({}).volatile(),
   features: z.object(Object.fromEntries(
     Object.entries(FEATURE_DEFAULTS).map(([key, value]) => [key, z.boolean().default(value)]),
   )).default({}).volatile(),
@@ -37,7 +43,11 @@ export const Config = z.object({
  */
 export function apply(ctx, config) {
   const saved = config ?? {}
-  const remoteAccess = createRemoteAccess(ctx, () => featureEnabled(saved, 'remoteAccess'))
+  const remoteAccess = createRemoteAccess(
+    ctx,
+    () => featureEnabled(saved, 'remoteAccess'),
+    () => readRemotePreference(saved),
+  )
   const roleTools = registerRoleTool(ctx, saved)
   registerDiagramGuidance(ctx, saved)
   const memoryVault = registerMemoryVault(ctx, saved)
@@ -58,8 +68,12 @@ export function apply(ctx, config) {
       }
     }
     if (featuresChanged && !featureEnabled(saved, 'remoteAccess')) {
-      void remoteAccess.stop().catch(error => {
+      void remoteAccess.stop(false).catch(error => {
         ctx.logger?.warn?.('dsh-plus: stopping remote access after disabling failed', error)
+      })
+    } else if (featuresChanged && featureEnabled(saved, 'remoteAccess')) {
+      void remoteAccess.resume().catch(error => {
+        ctx.logger?.warn?.('dsh-plus: resuming remote access failed', error)
       })
     }
     if (featuresChanged || memoryChanged) {
@@ -78,4 +92,9 @@ export function apply(ctx, config) {
     handler,
   }), 'dsh-plus: owner API')
   ctx.effect(() => () => remoteAccess.dispose(), 'dsh-plus: remote access')
+  ctx.effect(() => {
+    void remoteAccess.resume().catch(error => {
+      ctx.logger?.warn?.('dsh-plus: resuming remote access failed', error)
+    })
+  }, 'dsh-plus: remote access resume')
 }
