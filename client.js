@@ -7,7 +7,8 @@ window.__ModuleLoader__.load({
     const { useCallback, useEffect, useMemo, useRef, useState } = React
     const NS = 'dshPlus'
     const API = '/dsh-plus/api'
-    const FEATURE_KEYS = ['remoteAccess', 'sessionDelete', 'aiRename', 'globalBehaviour', 'skillCatalog', 'subagentRoles', 'richDiagrams', 'memoryVault']
+    // Keep alphabetical by display name; see docs/DETAIL.md#maintenance.
+    const FEATURE_KEYS = ['aiRename', 'globalBehaviour', 'memoryVault', 'remoteAccess', 'richDiagrams', 'sessionDelete', 'skillCatalog', 'subagentRoles']
 
     const en = {
       sections: {
@@ -2418,7 +2419,7 @@ window.__ModuleLoader__.load({
         registerFeatureSection(ctx, 'globalBehaviour', {
           name: 'settings.section',
           id: 'dsh-plus-global-behaviour',
-          order: 31,
+          order: 32,
           label: () => t('sections.globalBehaviour'),
           locale: NS,
         }, GlobalBehaviourSection)
@@ -2426,7 +2427,7 @@ window.__ModuleLoader__.load({
         registerFeatureSection(ctx, 'skillCatalog', {
           name: 'settings.section',
           id: 'dsh-plus-skills',
-          order: 32,
+          order: 35,
           label: () => t('sections.skills'),
           locale: NS,
         }, SkillSection)
@@ -2434,7 +2435,7 @@ window.__ModuleLoader__.load({
         registerFeatureSection(ctx, 'subagentRoles', {
           name: 'settings.section',
           id: 'dsh-plus-subagent-roles',
-          order: 33,
+          order: 36,
           label: () => t('sections.subagentRoles'),
           locale: NS,
         }, SubagentRoleSection)
@@ -2442,7 +2443,7 @@ window.__ModuleLoader__.load({
         registerFeatureSection(ctx, 'aiRename', {
           name: 'settings.section',
           id: 'dsh-plus-ai-rename',
-          order: 35,
+          order: 31,
           label: () => t('sections.aiRename'),
           locale: NS,
         }, AiRenameSection)
@@ -2450,7 +2451,7 @@ window.__ModuleLoader__.load({
         registerFeatureSection(ctx, 'memoryVault', {
           name: 'settings.section',
           id: 'dsh-plus-memory-vault',
-          order: 34,
+          order: 33,
           label: () => t('sections.memoryVault'),
           locale: NS,
         }, MemoryVaultSection)
@@ -3046,7 +3047,7 @@ window.__ModuleLoader__.load({
             registerFeatureSection(scope, 'remoteAccess', {
               name: 'settings.section',
               id: 'dsh-plus-remote',
-              order: 25,
+              order: 34,
               label: () => t('sections.remoteAccess'),
               locale: NS,
             }, RemoteAccessSection)

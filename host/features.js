@@ -1,23 +1,24 @@
+// Keep alphabetical to match the Settings order; see docs/DETAIL.md#maintenance.
 export const FEATURE_DEFAULTS = Object.freeze({
-  remoteAccess: true,
-  sessionDelete: true,
   aiRename: true,
   globalBehaviour: true,
+  memoryVault: true,
+  remoteAccess: true,
+  richDiagrams: true,
+  sessionDelete: true,
   skillCatalog: true,
   subagentRoles: true,
-  richDiagrams: true,
-  memoryVault: true,
 })
 
 export const FEATURE_LABELS = Object.freeze({
-  remoteAccess: 'remote access',
-  sessionDelete: 'session delete',
   aiRename: 'AI rename',
   globalBehaviour: 'global behaviour',
+  memoryVault: 'memory vault',
+  remoteAccess: 'remote access',
+  richDiagrams: 'rich diagrams',
+  sessionDelete: 'session delete',
   skillCatalog: 'skill catalog',
   subagentRoles: 'subagent roles',
-  richDiagrams: 'rich diagrams',
-  memoryVault: 'memory vault',
 })
 
 const FEATURE_KEYS = Object.keys(FEATURE_DEFAULTS)

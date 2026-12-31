@@ -2,24 +2,26 @@
 
 DSH Plus is a plugin for DeepSeek Harness Desktop (DSH). It adds eight optional tools to your local DSH profile: remote access from another device, a memory vault the assistant can use across sessions, a visual editor for your skills, and more.
 
-| Feature switches | Remote access | Global behaviour |
+| Feature switches | AI Rename | Global behaviour |
 | --- | --- | --- |
-| ![Feature switches](assets/screenshot-1.png) | ![Remote access](assets/screenshot-2.png) | ![Global behaviour](assets/screenshot-3.png) |
-| **Skill catalog** | **Subagent roles** | **Memory vault** |
-| ![Skill catalog](assets/screenshot-4.png) | ![Subagent roles](assets/screenshot-5.png) | ![Memory vault](assets/screenshot-6.png) |
+| ![Feature switches](assets/screenshot-1.png) | ![AI Rename](assets/screenshot-7.png) | ![Global behaviour](assets/screenshot-3.png) |
+| **Memory vault** | **Remote access** | **Skill catalog** |
+| ![Memory vault](assets/screenshot-6.png) | ![Remote access](assets/screenshot-2.png) | ![Skill catalog](assets/screenshot-4.png) |
+| **Subagent roles** | | |
+| ![Subagent roles](assets/screenshot-5.png) | | |
 
 ## Features
 
 All features are on by default and can be switched off in **Settings → DSH Plus**. Turning a feature off hides its settings page and tools, but keeps its saved data.
 
-- **Remote access.** Use DSH from another device on your LAN or Tailscale. Go to **Settings → Remote access** in the Desktop app and click **Enable remote access**. The listener stays off until you start it. Anyone who signs in gets full owner access, so prefer Tailscale; plain LAN HTTP is not encrypted.
-- **Session delete.** Open the session context menu and choose **Delete session…**, or click the red bin button in the session header. This stops running work and deletes the session along with its subagent sessions and linked side conversations. It cannot be undone; forks are kept.
 - **AI Rename.** Choose **Rename with AI…** in the session context menu and the configured model writes a short title for you. Set the model in **Settings → AI Rename**. An optional switch renames a session on its first prompt.
 - **Global behaviour.** Read and edit your global instructions file, `$DSH_HOME/AGENTS.md` (usually `~/.dsh/AGENTS.md`), from **Settings → Global behaviour**. Only the Standard, PTC, and Creator presets load this file.
+- **Memory vault.** A local notebook the assistant saves notes to with `memory_save`, then finds again in later sessions with `memory_search` and `memory_read`. Relevant notes are added to the prompt automatically. Review, edit, or clear notes in **Settings → Memory vault**.
+- **Remote access.** Use DSH from another device on your LAN or Tailscale. Go to **Settings → Remote access** in the Desktop app and click **Enable remote access**. The listener stays off until you start it. Anyone who signs in gets full owner access, so prefer Tailscale; plain LAN HTTP is not encrypted.
+- **Rich diagrams.** When an assistant reply contains an `html-diagram` code block, it is shown as a static diagram instead of code. A fence such as `html-diagram height=360` sets the frame height. This works in the Web GUI Chat view; other clients show the code.
+- **Session delete.** Open the session context menu and choose **Delete session…**, or click the red bin button in the session header. This stops running work and deletes the session along with its subagent sessions and linked side conversations. It cannot be undone; forks are kept.
 - **Skill catalog.** Create, edit, and delete skills in `$DSH_HOME/skills` (usually `~/.dsh/skills`) from **Settings → Skill catalog**. Only skills in this folder are listed.
 - **Subagent roles.** Define named roles in **Settings → Subagent roles**. Each role has a preset, model, reasoning effort, and a list of blocked tools. The assistant picks a role with the `subagent_role` tool.
-- **Rich diagrams.** When an assistant reply contains an `html-diagram` code block, it is shown as a static diagram instead of code. A fence such as `html-diagram height=360` sets the frame height. This works in the Web GUI Chat view; other clients show the code.
-- **Memory vault.** A local notebook the assistant saves notes to with `memory_save`, then finds again in later sessions with `memory_search` and `memory_read`. Relevant notes are added to the prompt automatically. Review, edit, or clear notes in **Settings → Memory vault**.
 
 ## Install
 
@@ -51,9 +53,9 @@ See [docs/DETAIL.md](docs/DETAIL.md) for the full behavior and limits.
 | --- | --- |
 | Feature switches, AI Rename model, subagent roles | `dsh-plus` plugin config for the current profile |
 | Global behaviour | `$DSH_HOME/AGENTS.md` (default `~/.dsh/AGENTS.md`) |
-| Skill catalog | `$DSH_HOME/skills` (default `~/.dsh/skills`) |
 | Memory vault | `$DSH_HOME/dsh-plus/memory-vault.sqlite3` (default `~/.dsh/dsh-plus/memory-vault.sqlite3`), up to 1 GiB |
 | Rich diagrams | Nothing stored; the diagram comes from the reply |
+| Skill catalog | `$DSH_HOME/skills` (default `~/.dsh/skills`) |
 
 ## Development
 
@@ -67,6 +69,8 @@ node --test test/
 ```
 
 The tests cover the memory vault and AI Rename. Reload the plugin in DSH Desktop to try your changes.
+
+Feature settings are ordered alphabetically by display name. Keep the feature keys and section order values in `client.js`, the feature defaults and labels in `host/features.js`, and the feature lists in the README, docs, and locale in the same order. See [docs/DETAIL.md](docs/DETAIL.md#maintenance).
 
 ## Project layout
 
