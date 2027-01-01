@@ -2075,22 +2075,6 @@ window.__ModuleLoader__.load({
       return choices
     }
 
-    const ROLE_COLLAPSED_KEY = 'dsh-plus:role-collapsed:'
-    function readRoleCollapsed(id) {
-      try {
-        return window.localStorage.getItem(`${ROLE_COLLAPSED_KEY}${id}`) !== '0'
-      } catch {
-        return true
-      }
-    }
-    function writeRoleCollapsed(id, collapsed) {
-      try {
-        window.localStorage.setItem(`${ROLE_COLLAPSED_KEY}${id}`, collapsed ? '1' : '0')
-      } catch {
-        return
-      }
-    }
-
     function useModelEfforts(provider, model, endpoint) {
       const [efforts, setEfforts] = useState({ phase: 'idle', data: null, error: null })
       useEffect(() => {
@@ -2407,7 +2391,7 @@ window.__ModuleLoader__.load({
         const rows = state.data.roles.map(role => ({
           ...role,
           _key: role.id,
-          _collapsed: readRoleCollapsed(role.id),
+          _collapsed: true,
         }))
         setDraft(rows)
         setBaseline(JSON.stringify(rows.map(rolePayload)))
@@ -2435,7 +2419,7 @@ window.__ModuleLoader__.load({
             provider,
             model,
             denyTools: [],
-            _collapsed: false,
+            _collapsed: true,
           },
         ])
         setNote(null)
@@ -2455,10 +2439,6 @@ window.__ModuleLoader__.load({
             _key: role.id,
             _collapsed: draft[index]?._collapsed ?? true,
           }))
-          rows.forEach((row, index) => {
-            const previous = draft[index]
-            if (previous !== undefined && previous.id === undefined) writeRoleCollapsed(row.id, row._collapsed)
-          })
           setDraft(rows)
           setBaseline(JSON.stringify(rows.map(rolePayload)))
           setNote(t('roles.saved'))
@@ -2514,7 +2494,6 @@ window.__ModuleLoader__.load({
             onToggleCollapsed: () => {
               const next = !role._collapsed
               setDraft(current => current.map(row => row._key === role._key ? { ...row, _collapsed: next } : row))
-              if (role.id !== undefined) writeRoleCollapsed(role.id, next)
             },
             onChange: next => {
               setDraft(current => current.map(row => row._key === role._key ? next : row))
