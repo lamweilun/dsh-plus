@@ -1,12 +1,12 @@
 {
   "name": "@lamweilun/dsh-plus",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "license": "MIT",
   "description": "Extra owner tools for DeepSeek Harness Desktop.",
   "type": "module",
   "repository": {
     "type": "git",
-    "url": "https://github.com/lamweilun/dsh-plus.git"
+    "url": "git+https://github.com/lamweilun/dsh-plus.git"
   },
   "exports": {
     ".": "./host/index.js",
