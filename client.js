@@ -9,6 +9,16 @@ window.__ModuleLoader__.load({
     const API = '/dsh-plus/api'
     // Keep alphabetical by display name; see docs/DETAIL.md#maintenance.
     const FEATURE_KEYS = ['aiRename', 'gitStatus', 'globalBehaviour', 'memoryVault', 'remoteAccess', 'richDiagrams', 'sessionDelete', 'skillCatalog', 'subagentRoles']
+    const SKILL_SOURCE_LABEL_KEYS = {
+      'project-dsh': 'sourceProjectDsh',
+      'project-agents': 'sourceProjectAgents',
+      custom: 'sourceCustom',
+      'user-dsh': 'sourceUserDsh',
+      'user-agents': 'sourceUserAgents',
+      bundled: 'sourceBundled',
+    }
+    const SKILL_DESCRIPTION_PREVIEW = 180
+    const skillId = item => `${item.root}\u0000${item.key}`
 
     const en = {
       sections: {
@@ -55,7 +65,7 @@ window.__ModuleLoader__.load({
           },
           skillCatalog: {
             name: 'Skill catalog',
-            description: 'Create, edit, and delete skills in the DSH-home skills folder.',
+            description: 'Create, edit, delete, and turn off skills in every folder DSH scans.',
           },
           subagentRoles: {
             name: 'Subagent roles',
@@ -96,11 +106,12 @@ window.__ModuleLoader__.load({
       },
       skills: {
         title: 'Skill catalog',
-        description: 'Create, edit, and delete skills in the DSH home skills folder. Other skill roots, including project, shared agents, custom, and bundled roots, are not shown.',
-        folder: 'Folder',
-        empty: 'No valid skills found in this folder.',
+        description: 'Skills from every folder DSH scans. Turning a skill off keeps it listed here but makes it non-invocable by both the model and the user.',
+        createFolder: 'New skills are created in {path}.',
+        empty: 'No valid skills found in these folders.',
         missing: 'The DSH home skills folder does not exist. Creating a skill makes it.',
         failed: 'The skill catalog could not be loaded.',
+        rootFailed: 'The folder {path} could not be read: {message}',
         newSkill: 'New skill',
         edit: 'Edit',
         editTitle: 'Edit skill · {name}',
@@ -127,6 +138,22 @@ window.__ModuleLoader__.load({
         deleteTitle: 'Delete skill?',
         deleteBody: 'This permanently deletes “{name}” by removing its skill file. The skill folder is removed only when it is empty. This cannot be undone.',
         deleteConfirm: 'Delete skill',
+        enabled: 'Enabled',
+        disabled: 'Disabled',
+        readOnly: 'Read-only',
+        enable: 'Enable {name}',
+        disable: 'Disable {name}',
+        toggledOff: 'Skill disabled. Neither the model nor the user can invoke it.',
+        toggledOn: 'Skill enabled.',
+        toggleFailed: 'The skill could not be updated.',
+        showMore: 'Show more',
+        showLess: 'Show less',
+        sourceProjectDsh: 'Project · .dsh',
+        sourceProjectAgents: 'Project · .agents',
+        sourceCustom: 'Custom',
+        sourceUserDsh: 'User · .dsh',
+        sourceUserAgents: 'User · .agents',
+        sourceBundled: 'Bundled',
       },
       roles: {
         title: 'Subagent roles',
@@ -645,6 +672,14 @@ window.__ModuleLoader__.load({
 .dsh-plus-dialog-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px}
 .dsh-plus-item-row{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
 .dsh-plus-item-main{display:flex;flex-direction:column;gap:4px;min-width:0}
+.dsh-plus-skill-group{display:flex;flex-direction:column;gap:6px}
+.dsh-plus-skill-group+.dsh-plus-skill-group{margin-top:16px}
+.dsh-plus-skill-group-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;border-bottom:0.5px solid var(--dsw-alias-border-l1);padding-bottom:6px}
+.dsh-plus-skill-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.dsh-plus-skill-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px}
+.dsh-plus-link{align-self:flex-start;appearance:none;border:0;background:transparent;padding:0;color:var(--dsw-alias-brand-primary);font:inherit;font-size:12px;font-weight:500;cursor:pointer}
+.dsh-plus-link:hover{text-decoration:underline}
+.dsh-plus-link:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
 .dsh-plus-tools{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px 12px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-base);padding:10px 12px;max-height:220px;overflow:auto}
 .dsh-plus-tools .dsh-plus-check{font-size:13px;line-height:20px;min-width:0}
 .dsh-plus-tool-input{box-sizing:border-box;border:0.5px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);padding:6px 8px;font:inherit;min-width:0;flex:1 1 180px;max-width:260px}
@@ -653,6 +688,7 @@ window.__ModuleLoader__.load({
 .dsh-plus-vault-meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .dsh-plus-badge{display:inline-flex;align-items:center;border:0.5px solid var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);padding:1px 7px;font-size:11px;line-height:16px}
 .dsh-plus-badge--pinned{border-color:transparent;background:var(--dsw-alias-brand-primary);color:var(--dsw-alias-bg-base)}
+.dsh-plus-badge--disabled{border-color:transparent;background:var(--dsw-alias-state-warn-primary);color:var(--dsw-alias-bg-base)}
 `
 
     function requestError(code, message, status) {
@@ -1553,14 +1589,17 @@ window.__ModuleLoader__.load({
       const data = state.data
       const skillLimit = data?.limits?.skillBytes ?? 0
       const [mode, setMode] = useState('idle')
-      const [skillKey, setSkillKey] = useState(null)
+      const [skillTarget, setSkillTarget] = useState(null)
       const [skill, setSkill] = useState(null)
       const [draft, setDraft] = useState('')
       const [createName, setCreateName] = useState('')
       const [createDescription, setCreateDescription] = useState('')
       const [createBody, setCreateBody] = useState('')
       const [busy, setBusy] = useState(null)
+      const [toggling, setToggling] = useState(null)
       const [failure, setFailure] = useState(null)
+      const [listFailure, setListFailure] = useState(null)
+      const [expandedSkills, setExpandedSkills] = useState(() => new Set())
       const [note, setNote] = useState(null)
       const [confirming, setConfirming] = useState(false)
       const generation = useRef(0)
@@ -1575,26 +1614,37 @@ window.__ModuleLoader__.load({
       const resetEditor = useCallback(nextMode => {
         generation.current += 1
         setMode(nextMode)
-        setSkillKey(null)
+        setSkillTarget(null)
         setSkill(null)
         setDraft('')
         setCreateName('')
         setCreateDescription('')
         setCreateBody('')
         setBusy(null)
+        setToggling(null)
         setFailure(null)
+        setListFailure(null)
         setNote(null)
         setConfirming(false)
       }, [])
       const closeEditor = useCallback(() => { resetEditor('idle') }, [resetEditor])
 
-      const openSkill = useCallback(async key => {
+      const toggleDescription = identity => {
+        setExpandedSkills(current => {
+          const next = new Set(current)
+          if (next.has(identity)) next.delete(identity)
+          else next.add(identity)
+          return next
+        })
+      }
+
+      const openSkill = useCallback(async (root, key) => {
         resetEditor('edit')
         const id = generation.current
-        setSkillKey(key)
+        setSkillTarget({ root, key })
         setBusy('load')
         try {
-          const loaded = await api(`/skill?key=${encodeURIComponent(key)}`)
+          const loaded = await api(`/skill?root=${encodeURIComponent(root)}&key=${encodeURIComponent(key)}`)
           if (generation.current !== id) return
           if (typeof loaded?.content !== 'string') {
             throw requestError('skill/invalid', 'The Host returned an invalid skill.', 0)
@@ -1627,7 +1677,7 @@ window.__ModuleLoader__.load({
             throw requestError('skill/invalid', 'The Host returned an invalid skill.', 0)
           }
           setMode('edit')
-          setSkillKey(result.skill.key)
+          setSkillTarget({ root: result.skill.root, key: result.skill.key })
           setSkill(result.skill)
           setDraft(result.skill.content)
           setCreateName('')
@@ -1650,7 +1700,7 @@ window.__ModuleLoader__.load({
         try {
           const result = await api('/skill', {
             method: 'POST',
-            body: { key: skill.key, content: draft, digest: skill.digest },
+            body: { root: skill.root, key: skill.key, content: draft, digest: skill.digest },
           })
           if (typeof result?.skill?.content !== 'string') {
             throw requestError('skill/invalid', 'The Host returned an invalid skill.', 0)
@@ -1674,7 +1724,7 @@ window.__ModuleLoader__.load({
         try {
           const result = await api('/skill/delete', {
             method: 'POST',
-            body: { key: skill.key, digest: skill.digest },
+            body: { root: skill.root, key: skill.key, digest: skill.digest },
           })
           resetEditor('idle')
           setNote(result?.directoryKept ? t('skills.keepFolder') : t('skills.deleted'))
@@ -1687,45 +1737,33 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const buildList = () => {
-        const rows = data === null
-          ? []
-          : data.skills.map(item => {
-            const editing = mode === 'edit' && skillKey === item.key
-            return h('li', {
-              key: item.key ?? item.path,
-              className: editing ? 'dsh-plus-item dsh-plus-item--editing' : 'dsh-plus-item',
-            }, editing
-              ? editor
-              : h('div', { className: 'dsh-plus-item-row' },
-                h('div', { className: 'dsh-plus-item-main' },
-                  h('h3', { className: 'dsh-plus-item-name' }, item.name),
-                  h('p', { className: 'dsh-plus-text' }, item.description),
-                  h('span', { className: 'dsh-plus-path' }, item.path)),
-                h('button', {
-                  type: 'button',
-                  className: 'dsh-plus-button',
-                  disabled: dirty || busy !== null,
-                  onClick: () => { void openSkill(item.key) },
-                }, t('skills.edit'))))
+      const toggle = async item => {
+        if (toggling !== null || busy !== null || mode !== 'idle') return
+        const identity = skillId(item)
+        const fullyEnabled = item.modelInvocable && item.userInvocable
+        setToggling(identity)
+        setListFailure(null)
+        setNote(null)
+        try {
+          const result = await api('/skill/toggle', {
+            method: 'POST',
+            body: { root: item.root, key: item.key, disabled: fullyEnabled },
           })
-        const children = [
-          ...mode === 'create'
-            ? [h('li', { key: '__create', className: 'dsh-plus-item dsh-plus-item--editing' }, editor)]
-            : [],
-          ...mode === 'edit' && data !== null && !data.skills.some(item => item.key === skillKey)
-            ? [h('li', { key: '__editing', className: 'dsh-plus-item dsh-plus-item--editing' }, editor)]
-            : [],
-          ...rows,
-        ]
-        return children.length === 0
-          ? null
-          : h('ul', { className: 'dsh-plus-list' }, children)
+          if (typeof result?.skill?.name !== 'string') {
+            throw requestError('skill/invalid', 'The Host returned an invalid skill.', 0)
+          }
+          await reload()
+          setNote(result.skill.disabled ? t('skills.toggledOff') : t('skills.toggledOn'))
+        } catch (error) {
+          setListFailure(error)
+        } finally {
+          setToggling(null)
+        }
       }
 
       const editingName = skill?.name
-        ?? data?.skills.find(item => item.key === skillKey)?.name
-        ?? skillKey
+        ?? data?.skills.find(item => skillTarget !== null && skillId(item) === skillId(skillTarget))?.name
+        ?? skillTarget?.key
         ?? ''
 
       let editor = null
@@ -1790,8 +1828,8 @@ window.__ModuleLoader__.load({
                     h('button', {
                       type: 'button',
                       className: 'dsh-plus-button',
-                      disabled: busy !== null || skillKey === null,
-                      onClick: () => { if (skillKey !== null) void openSkill(skillKey) },
+                      disabled: busy !== null || skillTarget === null,
+                      onClick: () => { if (skillTarget !== null) void openSkill(skillTarget.root, skillTarget.key) },
                     }, t('common.retry')),
                     h('button', {
                       type: 'button',
@@ -1832,7 +1870,7 @@ window.__ModuleLoader__.load({
                   type: 'button',
                   className: 'dsh-plus-button',
                   disabled: busy !== null,
-                  onClick: () => { void openSkill(skill.key) },
+                  onClick: () => { void openSkill(skill.root, skill.key) },
                 }, t('skills.reload')),
                 h('button', {
                   type: 'button',
@@ -1850,7 +1888,97 @@ window.__ModuleLoader__.load({
             ])
       }
 
-      const list = buildList()
+      const sourceLabel = source => t(`skills.${SKILL_SOURCE_LABEL_KEYS[source] ?? 'sourceCustom'}`)
+
+      const skillRow = item => {
+        const identity = skillId(item)
+        const togglingThis = toggling === identity
+        const expanded = expandedSkills.has(identity)
+        const descriptionChars = Array.from(item.description)
+        const longDescription = descriptionChars.length > SKILL_DESCRIPTION_PREVIEW
+        const shownDescription = longDescription && !expanded
+          ? `${descriptionChars.slice(0, SKILL_DESCRIPTION_PREVIEW).join('').trimEnd()}…`
+          : item.description
+        const fullyEnabled = item.modelInvocable && item.userInvocable
+        return h('div', { className: 'dsh-plus-item-row' },
+          h('div', { className: 'dsh-plus-item-main' },
+            h('h3', { className: 'dsh-plus-item-name' }, item.name),
+            h('p', { className: 'dsh-plus-text' }, shownDescription),
+            longDescription
+              ? h('button', {
+                type: 'button',
+                className: 'dsh-plus-link',
+                'aria-expanded': expanded,
+                onClick: () => { toggleDescription(identity) },
+              }, expanded ? t('skills.showLess') : t('skills.showMore'))
+              : null,
+            h('div', { className: 'dsh-plus-skill-meta' },
+              h('span', { className: 'dsh-plus-path' }, item.path),
+              !fullyEnabled ? h('span', { className: 'dsh-plus-badge dsh-plus-badge--disabled' }, t('skills.disabled')) : null,
+              item.readOnly ? h('span', { className: 'dsh-plus-badge' }, t('skills.readOnly')) : null)),
+          h('div', { className: 'dsh-plus-skill-actions' },
+            h('button', {
+              type: 'button',
+              className: 'dsh-plus-switch',
+              role: 'switch',
+              'aria-checked': fullyEnabled,
+              'aria-label': item.readOnly
+                ? t('skills.readOnly')
+                : fullyEnabled
+                  ? t('skills.disable', { name: item.name })
+                  : t('skills.enable', { name: item.name }),
+              disabled: item.readOnly || busy !== null || toggling !== null || mode !== 'idle',
+              onClick: () => { void toggle(item) },
+            }),
+            h('span', { className: 'dsh-plus-label' },
+              item.readOnly
+                ? t('skills.readOnly')
+                : togglingThis
+                  ? t('common.loading')
+                  : fullyEnabled
+                    ? t('skills.enabled')
+                    : t('skills.disabled')),
+            item.readOnly
+              ? null
+              : h('button', {
+                type: 'button',
+                className: 'dsh-plus-button',
+                disabled: dirty || busy !== null || toggling !== null,
+                onClick: () => { void openSkill(item.root, item.key) },
+              }, t('skills.edit'))))
+      }
+
+      const groups = []
+      if (data !== null) {
+        const grouped = new Map()
+        for (const item of data.skills) {
+          const items = grouped.get(item.root) ?? []
+          items.push(item)
+          grouped.set(item.root, items)
+        }
+        for (const root of data.roots ?? []) {
+          const items = grouped.get(root.path)
+          if (items === undefined || items.length === 0) continue
+          groups.push(h('div', { key: root.path, className: 'dsh-plus-skill-group' },
+            h('div', { className: 'dsh-plus-skill-group-head' },
+              h('span', { className: 'dsh-plus-label' }, sourceLabel(root.source)),
+              h('span', { className: 'dsh-plus-path' }, root.displayPath)),
+            h('ul', { className: 'dsh-plus-list' },
+              items.map(item => {
+                const editing = mode === 'edit'
+                  && skillTarget !== null
+                  && skillId(item) === skillId(skillTarget)
+                return h('li', {
+                  key: skillId(item),
+                  className: editing ? 'dsh-plus-item dsh-plus-item--editing' : 'dsh-plus-item',
+                }, editing ? editor : skillRow(item))
+              }))))
+        }
+      }
+      const editingMissing = mode === 'edit'
+        && data !== null
+        && skillTarget !== null
+        && !data.skills.some(item => skillId(item) === skillId(skillTarget))
 
       return h('div', { className: 'dsh-plus-section' },
         h(Styles),
@@ -1867,8 +1995,7 @@ window.__ModuleLoader__.load({
               : [
                 h('div', { key: 'bar', className: 'dsh-plus-item-row' },
                   h('div', { key: 'meta', className: 'dsh-plus-meta' },
-                    h('span', { className: 'dsh-plus-label' }, t('skills.folder')),
-                    h('span', { className: 'dsh-plus-path' }, data.root)),
+                    h('span', { className: 'dsh-plus-label' }, t('skills.createFolder', { path: data.displayPath }))),
                   h('button', {
                     type: 'button',
                     className: 'dsh-plus-button dsh-plus-button--primary',
@@ -1877,16 +2004,33 @@ window.__ModuleLoader__.load({
                   }, t('skills.newSkill'))),
                 h('span', { key: 'count', className: 'dsh-plus-label' }, t('common.count', { count: data.skills.length })),
                 note === null ? null : h('p', { key: 'note', className: 'dsh-plus-success', role: 'status' }, note),
-                !data.exists && list === null
-                  ? h('p', { key: 'missing', className: 'dsh-plus-empty' }, t('skills.missing'))
-                  : data.exists && data.skills.length === 0 && list === null
-                    ? h('p', { key: 'empty', className: 'dsh-plus-empty' }, t('skills.empty'))
-                    : null,
-                list === null
+                listFailure === null
                   ? null
-                  : h('div', { key: 'rows' },
-                    !data.exists ? h('p', { key: 'missing', className: 'dsh-plus-empty' }, t('skills.missing')) : null,
-                    list),
+                  : h(ErrorNotice, {
+                    key: 'list-failure',
+                    message: `${t('skills.toggleFailed')} ${listFailure.message}`,
+                  }),
+                ...(data.roots ?? [])
+                  .filter(root => root.error !== undefined)
+                  .map(root => h(ErrorNotice, {
+                    key: `root-error:${root.path}`,
+                    message: t('skills.rootFailed', { path: root.displayPath, message: root.error }),
+                  })),
+                !data.exists
+                  ? h('p', { key: 'missing', className: 'dsh-plus-empty' }, t('skills.missing'))
+                  : null,
+                data.skills.length === 0 && mode !== 'create' && !editingMissing
+                  ? h('p', { key: 'empty', className: 'dsh-plus-empty' }, t('skills.empty'))
+                  : null,
+                mode === 'create'
+                  ? h('ul', { key: 'create', className: 'dsh-plus-list' },
+                    h('li', { className: 'dsh-plus-item dsh-plus-item--editing' }, editor))
+                  : null,
+                editingMissing
+                  ? h('ul', { key: 'editing-missing', className: 'dsh-plus-list' },
+                    h('li', { className: 'dsh-plus-item dsh-plus-item--editing' }, editor))
+                  : null,
+                ...groups,
               ]),
         confirming && skill !== null
           ? h(ConfirmDialog, {

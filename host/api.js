@@ -8,6 +8,7 @@ import {
   readInstructions,
   readSkill,
   saveSkill,
+  toggleSkill,
   writeInstructions,
 } from './files.js'
 import { FEATURE_LABELS, FeaturesError, featureEnabled, saveFeatures } from './features.js'
@@ -304,13 +305,16 @@ export function createApiHandler(ctx, config, remoteAccess, memoryVault) {
       if (pathname === `${PREFIX}/skills`) {
         if (featureDisabled(res, config, 'skillCatalog')) return
         if (req.method !== 'GET') return methodNotAllowed(res, 'GET')
-        sendJson(res, 200, await listSkills())
+        sendJson(res, 200, await listSkills(ctx))
         return
       }
       if (pathname === `${PREFIX}/skill`) {
         if (featureDisabled(res, config, 'skillCatalog')) return
         if (req.method === 'GET') {
-          sendJson(res, 200, await readSkill(url.searchParams.get('key')))
+          sendJson(res, 200, await readSkill(ctx, {
+            root: url.searchParams.get('root'),
+            key: url.searchParams.get('key'),
+          }))
           return
         }
         if (req.method === 'POST') {
@@ -318,25 +322,33 @@ export function createApiHandler(ctx, config, remoteAccess, memoryVault) {
           const body = await readJson(req, SKILL_BODY_LIMIT)
           if (body.key !== undefined) {
             if (body.name !== undefined || body.description !== undefined || body.body !== undefined) {
-              return sendFailure(res, 400, 'skill/invalid', 'Saving a skill takes a key, content, and digest.')
+              return sendFailure(res, 400, 'skill/invalid', 'Saving a skill takes a folder, key, content, and digest.')
             }
-            sendJson(res, 200, { skill: await saveSkill(body) })
+            sendJson(res, 200, { skill: await saveSkill(ctx, body) })
             return
           }
           if (body.content !== undefined || body.digest !== undefined) {
             return sendFailure(res, 400, 'skill/invalid', 'Creating a skill takes a name, description, and body.')
           }
-          sendJson(res, 200, { skill: await createSkill(body) })
+          sendJson(res, 200, { skill: await createSkill(ctx, body) })
           return
         }
         return methodNotAllowed(res, 'GET, POST')
+      }
+      if (pathname === `${PREFIX}/skill/toggle`) {
+        if (featureDisabled(res, config, 'skillCatalog')) return
+        if (req.method !== 'POST') return methodNotAllowed(res, 'POST')
+        if (!isJson(req)) return sendFailure(res, 415, 'request/content-type', 'Use application/json.')
+        const body = await readJson(req, SKILL_DELETE_BODY_LIMIT)
+        sendJson(res, 200, { skill: await toggleSkill(ctx, body) })
+        return
       }
       if (pathname === `${PREFIX}/skill/delete`) {
         if (featureDisabled(res, config, 'skillCatalog')) return
         if (req.method !== 'POST') return methodNotAllowed(res, 'POST')
         if (!isJson(req)) return sendFailure(res, 415, 'request/content-type', 'Use application/json.')
         const body = await readJson(req, SKILL_DELETE_BODY_LIMIT)
-        sendJson(res, 200, await deleteSkill(body))
+        sendJson(res, 200, await deleteSkill(ctx, body))
         return
       }
       if (pathname === `${PREFIX}/subagent-roles`) {

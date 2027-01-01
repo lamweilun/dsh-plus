@@ -1,6 +1,6 @@
 # DSH Plus
 
-DSH Plus is a plugin for DeepSeek Harness Desktop (DSH). It adds nine optional tools to your local DSH profile: remote access from another device, a memory vault the assistant can use across sessions, a visual editor for your skills, and more.
+DSH Plus is a plugin for DeepSeek Harness Desktop (DSH). It adds nine optional tools to your local DSH profile: remote access from another device, a memory vault the assistant can use across sessions, a visual catalog for your skills, and more.
 
 | Feature switches | AI Rename | Global behaviour |
 | --- | --- | --- |
@@ -21,7 +21,7 @@ All features are on by default and can be switched off in **Settings → DSH Plu
 - **Remote access.** Use DSH from another device on your LAN or Tailscale. Go to **Settings → Remote access** in the Desktop app and click **Enable remote access**. The listener stays off until you start it. Anyone who signs in gets full owner access, so prefer Tailscale; plain LAN HTTP is not encrypted.
 - **Rich diagrams.** When an assistant reply contains an `html-diagram` code block, it is shown as a static diagram instead of code. A fence such as `html-diagram height=360` sets the frame height. This works in the Web GUI Chat view; other clients show the code.
 - **Session delete.** Open the session context menu and choose **Delete session…**, or click the red bin button in the session header. This stops running work and deletes the session along with its subagent sessions and linked side conversations. It cannot be undone; forks are kept.
-- **Skill catalog.** Create, edit, and delete skills in `$DSH_HOME/skills` (usually `~/.dsh/skills`) from **Settings → Skill catalog**. Only skills in this folder are listed.
+- **Skill catalog.** View, create, edit, delete, and enable or disable skills from every local folder DSH scans, in **Settings → Skill catalog**: project `.dsh/skills` and `.agents/skills`, configured custom folders, `$DSH_HOME/skills`, `$DSH_AGENTS_HOME/skills`, and bundled roots. New skills are created in `$DSH_HOME/skills` (usually `~/.dsh/skills`). Turning a skill off keeps it listed, but neither the model nor the user can invoke it.
 - **Subagent roles.** Define named roles in **Settings → Subagent roles**. Each role has a preset, model, reasoning effort, and a list of blocked tools. The assistant picks a role with the `subagent_role` tool.
 
 ## Install
@@ -58,7 +58,7 @@ See [docs/DETAIL.md](docs/DETAIL.md) for the full behavior and limits.
 | Global behaviour | `$DSH_HOME/AGENTS.md` (default `~/.dsh/AGENTS.md`) |
 | Memory vault | `$DSH_HOME/dsh-plus/memory-vault.sqlite3` (default `~/.dsh/dsh-plus/memory-vault.sqlite3`), up to 1 GiB |
 | Rich diagrams | Nothing stored; the diagram comes from the reply |
-| Skill catalog | `$DSH_HOME/skills` (default `~/.dsh/skills`) |
+| Skill catalog | Existing DSH skill folders; new skills: `$DSH_HOME/skills` (default `~/.dsh/skills`) |
 
 ## Development
 
@@ -71,7 +71,7 @@ for file in host/*.js; do node --check "$file"; done
 node --test test/
 ```
 
-The tests cover the memory vault, AI Rename, and git status. Reload the plugin in DSH Desktop to try your changes.
+The tests cover the memory vault, AI Rename, git status, and the skill catalog. Reload the plugin in DSH Desktop to try your changes.
 
 Feature settings are ordered alphabetically by display name. Keep the feature keys and section order values in `client.js`, the feature defaults and labels in `host/features.js`, and the feature lists in the README, docs, and locale in the same order. See [docs/DETAIL.md](docs/DETAIL.md#maintenance).
 
