@@ -15,6 +15,10 @@ DSH Plus adds owner-only tools to DeepSeek Harness Desktop. The Host half runs i
 - **Skill catalog** lists skills from every local folder DSH scans, lets the owner create, edit, delete, and enable or disable them, and creates new skills in `$DSH_HOME/skills` (default `~/.dsh/skills`). See [Skill catalog](#skill-catalog).
 - **Subagent roles** defines named subagents with an agent preset, a model, a reasoning effort, and the tools the role may use. Each role entry in Settings has an arrow button to collapse or expand it; every role starts collapsed when the page loads, and the state is not saved. The assistant chooses an enabled role through the `subagent_role` tool; the role's model and effort are fixed and are not tool arguments, and denied tools are removed from the role child. Role changes apply to new spawns, while running children keep their composition; a resumed child gets the role's current denied tools. The generic `subagent` and `subagent_fork` tools remain.
 
+## Read-only preset
+
+The bundle declares a `Read-only` agent preset with Loader row id `preset-dsh-plus-read-only` and preset id `dsh-plus-read-only` (`order: 10`) in `cordis.patch.yml`. Its tool root is a native registry allow-list: `read`, `read_image`, `glob`, `grep`, `skill`, `memory_search`, and `memory_read`. It mounts `persona`, `agent-instructions`, `time-context`, `tool-fs` with `write: false` and `edit: false` (which also removes `apply_patch`), `tool-fs-search`, `skill-filesystem`, `tool-skill`, and the compaction group. It has no shell, `memory_save`, or `subagent_role` tool. Because the preset is an ordinary DSH row, it is read-only in the Plugins page and disappears when the `dsh-plus` bundle is turned off or removed; existing sessions that already selected it keep their composition until restart, and then need the definition to exist again to recover.
+
 ## AI Rename
 
 The session context menu offers **Rename with AI…**. The Host route `POST /dsh-plus/api/session/ai-rename` takes `{ sessionId }`, reads the session's current model surface with `sessionQuery.readSurface()` without making a cold session live, and extracts human `user/message` text plus assistant text. The transcript keeps the first usable message and the newest tail within 16 KiB. A session with no usable text returns `400 rename/empty`.
@@ -75,11 +79,11 @@ Saves and deletes send the digest from the load; a mismatch is refused and the o
 
 ## Limitations
 
-- Only Standard, PTC, and Creator sessions load the DSH-home `AGENTS.md` through their preset. Chat and Minimal do not.
+- Only Standard, PTC, Creator, and Read-only sessions load the DSH-home `AGENTS.md` through their preset. Chat and Minimal do not.
 - The Skill catalog lists filesystem skills only, not code-based bundled providers such as `office`. Read-only roots and skill files over 256 KiB can be shown but not changed; symbolic links are skipped. Because disabling uses DSH's invocation fields, a disabled skill is also omitted from DSH's model catalog and `/` menu. A skill cannot be renamed through the editor; delete it and create a new one. Deleting a skill keeps its folder when other files remain in it or when the folder cannot be removed.
 - A session deletion cannot be undone. Forks of the deleted session are not deleted.
 - Remote access is plain HTTP in this version; use Tailscale where possible. Device sign-out remains on DSH's Remote connection page in a remote browser.
-- Chat and Minimal do not expose the `subagent_role` tool. Role presets are ordinary DSH agent presets, not security sandboxes. Tool restrictions are deny-only; a tool added to the preset later stays allowed unless the owner denies it. Deleting a role removes its restrictions from children resumed afterwards, unless another role later reuses the same role id. Role restrictions remain on existing children when the Subagent roles switch is off.
+- Chat, Minimal, and Read-only do not expose the `subagent_role` tool. Role presets are ordinary DSH agent presets, not security sandboxes. Tool restrictions are deny-only; a tool added to the preset later stays allowed unless the owner denies it. Deleting a role removes its restrictions from children resumed afterwards, unless another role later reuses the same role id. Role restrictions remain on existing children when the Subagent roles switch is off.
 - The role tool list comes from the selected preset's scope. Some PTC setups expose only a program entry, so the list may be empty; the owner can still type tool names to deny.
 - Rich diagrams render only in the Web GUI Chat flow. They are static, with no JavaScript, form submission, links, or external resources. Other clients show the code block, and the frame height is fixed by the `height` field.
 - Chat and Minimal presets use a complete persona prompt and do not receive the Rich diagrams instruction; a fence still renders if the model produces it.

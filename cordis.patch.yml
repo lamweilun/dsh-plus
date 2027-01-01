@@ -1,4 +1,57 @@
+# DSH Plus bundle rows: the Host plugin and the read-only agent preset.
 - insert:
     - id: dsh-plus
       name: '@lamweilun/dsh-plus'
       config: {}
+    - id: preset-dsh-plus-read-only
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: dsh-plus-read-only
+        name: Read-only
+        description: Inspect files and report findings without changing the workspace.
+        order: 10
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: You are a read-only coding agent powered by the {{model}} model. Inspect the repository and report findings. Do not modify files or run commands that change state.
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              write: false
+              edit: false
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: tool-registry-native
+            name: '@deepseek-ai/dsh-tool-registry-native'
+            config:
+              allow:
+                - read
+                - read_image
+                - glob
+                - grep
+                - skill
+                - memory_search
+                - memory_read
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
