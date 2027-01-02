@@ -3,6 +3,7 @@ import { featureEnabled } from './features.js'
 const ROLE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/
 const ROLE_NAME_MAX = 80
 const ROLE_DESCRIPTION_MAX = 2000
+const ROLE_INSTRUCTIONS_MAX = 8000
 const ROLE_FIELD_MAX = 256
 const MAX_ROLES = 50
 const MAX_DENY_TOOLS = 100
@@ -124,6 +125,7 @@ export function readRoles(config) {
     id: typeof role.id === 'string' && role.id.length > 0 ? role.id : `role-${index + 1}`,
     name: typeof role.name === 'string' ? role.name : 'Unnamed role',
     description: typeof role.description === 'string' ? role.description : '',
+    instructions: typeof role.instructions === 'string' ? role.instructions : '',
     enabled: role.enabled !== false,
     agentPreset: typeof role.agentPreset === 'string' ? role.agentPreset : '',
     provider: typeof role.provider === 'string' ? role.provider : '',
@@ -189,6 +191,7 @@ async function validateRoles(ctx, rawRoles) {
     if (names.has(folded)) throw new RolesError('roles/duplicate-name', `Role names must be unique; "${name}" appears more than once.`)
     names.add(folded)
     const description = optionalText(raw.description, 'Role description', ROLE_DESCRIPTION_MAX)
+    const instructions = optionalText(raw.instructions, 'Role instructions', ROLE_INSTRUCTIONS_MAX)
     if (raw.enabled !== undefined && typeof raw.enabled !== 'boolean') {
       throw new RolesError('roles/invalid', 'enabled must be a boolean.')
     }
@@ -214,6 +217,7 @@ async function validateRoles(ctx, rawRoles) {
       ...(id === undefined ? {} : { id }),
       name,
       description,
+      instructions,
       enabled,
       agentPreset,
       provider,
@@ -421,6 +425,7 @@ function roleToolDescription(roles) {
   return [
     'Delegate a self-contained task to one of the configured subagent roles.',
     'The role fixes the child agent preset, LLM provider, model, and reasoning effort.',
+    'The child also receives the role’s saved behavior instructions.',
     'This tool has no model, provider, or effort fields; choose only a role and the task.',
     'The child does not share this conversation, so include everything it needs.',
     'The tool returns immediately; the runtime delivers the child result when it finishes.',
@@ -437,6 +442,15 @@ function roleIdFromLabel(label) {
   if (typeof label !== 'string') return undefined
   const match = ROLE_LABEL_PATTERN.exec(label)
   return match === null ? undefined : match[1]
+}
+
+function roleInstructionsText(role) {
+  return [
+    `You are running as the subagent role "${role.name}".`,
+    'Follow these role instructions from the owner:',
+    '',
+    role.instructions,
+  ].join('\n')
 }
 
 export function currentPreset(scope, agent) {
@@ -591,13 +605,14 @@ export function registerRoleTool(ctx, config) {
 
     const restrictions = new Map()
     const roleRestrictions = new Map()
-    const releaseRoleRestriction = agentId => {
-      const disposal = roleRestrictions.get(agentId)
+    const roleInstructionRegistrations = new Map()
+    const releaseRoleRegistration = (registrations, agentId) => {
+      const disposal = registrations.get(agentId)
       if (disposal === undefined) return
-      roleRestrictions.delete(agentId)
-      try { disposal() } catch { /* the agent context already owns the mask */ }
+      registrations.delete(agentId)
+      try { disposal() } catch { /* the agent context already owns the registration */ }
     }
-    const roleDenyTools = agent => {
+    const roleOfAgent = agent => {
       if (agent.session.header.origin !== 'subagent') return undefined
       const projections = scope.get('sessionProjections')
       if (projections === undefined) return undefined
@@ -606,19 +621,31 @@ export function registerRoleTool(ctx, config) {
       if (identity?.mode !== 'continuable') return undefined
       const roleId = roleIdFromLabel(identity.label)
       if (roleId === undefined) return undefined
-      const role = readRoles(config).find(candidate => candidate.id === roleId)
-      if (role === undefined || role.denyTools.length === 0) return undefined
-      return role.denyTools
+      return readRoles(config).find(candidate => candidate.id === roleId)
+    }
+    const applyRoleInstructions = agent => {
+      if (roleInstructionRegistrations.has(agent.id)) return
+      const role = roleOfAgent(agent)
+      if (role === undefined || role.instructions.length === 0) return
+      const systemPrompt = agent.ctx.get('systemPrompt')
+      if (systemPrompt === undefined) return
+      roleInstructionRegistrations.set(agent.id, systemPrompt.context({
+        name: 'dsh-plus:role-instructions',
+        order: systemPrompt.getContextOrder('SUBAGENT_DELEGATION') + 2,
+        interpolate: false,
+        required: true,
+        text: roleInstructionsText(role),
+      }))
     }
     // Role denials stay in force when the Subagent roles switch is off, so
     // switching the feature off cannot widen an existing child's tools.
     const applyRoleRestriction = agent => {
       if (roleRestrictions.has(agent.id)) return
-      const deny = roleDenyTools(agent)
-      if (deny === undefined) return
+      const role = roleOfAgent(agent)
+      if (role === undefined || role.denyTools.length === 0) return
       const agentTools = agent.ctx.get('tools')
       if (agentTools === undefined) return
-      roleRestrictions.set(agent.id, agentTools.restrict({ deny }))
+      roleRestrictions.set(agent.id, agentTools.restrict({ deny: role.denyTools }))
     }
     const hideInPreset = agent => {
       const preset = currentPreset(scope, agent)
@@ -644,6 +671,11 @@ export function registerRoleTool(ctx, config) {
       } catch (error) {
         scope.logger?.warn?.('dsh-plus: applying role tool restrictions failed', error)
       }
+      try {
+        applyRoleInstructions(agent)
+      } catch (error) {
+        scope.logger?.warn?.('dsh-plus: applying role instructions failed', error)
+      }
     }
     const syncAgents = () => {
       for (const agent of scope.get('agents')?.list() ?? []) syncAgent(agent)
@@ -656,7 +688,8 @@ export function registerRoleTool(ctx, config) {
         try { disposal() } catch { /* the agent context already owns the mask */ }
         restrictions.delete(agent.id)
       }
-      releaseRoleRestriction(agent.id)
+      releaseRoleRegistration(roleRestrictions, agent.id)
+      releaseRoleRegistration(roleInstructionRegistrations, agent.id)
     }, { global: true })
     scope.on('session/event', (session, event) => {
       if (event?.type !== 'agent-preset/selected') return
@@ -671,7 +704,8 @@ export function registerRoleTool(ctx, config) {
       }
       for (const disposal of restrictions.values()) disposal()
       restrictions.clear()
-      for (const agentId of [...roleRestrictions.keys()]) releaseRoleRestriction(agentId)
+      for (const agentId of [...roleRestrictions.keys()]) releaseRoleRegistration(roleRestrictions, agentId)
+      for (const agentId of [...roleInstructionRegistrations.keys()]) releaseRoleRegistration(roleInstructionRegistrations, agentId)
     }, 'dsh-plus: role tool lifecycle')
     publish()
   })

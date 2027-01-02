@@ -22,7 +22,7 @@ All features are on by default and can be switched off in **Settings → DSH Plu
 - **Rich diagrams.** When an assistant reply contains an `html-diagram` code block, it is shown as a static diagram instead of code. A fence such as `html-diagram height=360` sets the frame height. This works in the Web GUI Chat view; other clients show the code.
 - **Session delete.** Open the session context menu and choose **Delete session…**, or click the red bin button in the session header. This stops running work and deletes the session along with its subagent sessions and linked side conversations. It cannot be undone; forks are kept.
 - **Skill catalog.** View, create, edit, delete, and enable or disable skills from every local folder DSH scans, in **Settings → Skill catalog**: project `.dsh/skills` and `.agents/skills`, configured custom folders, `$DSH_HOME/skills`, `$DSH_AGENTS_HOME/skills`, and bundled roots. New skills are created in `$DSH_HOME/skills` (usually `~/.dsh/skills`). Turning a skill off keeps it listed, but neither the model nor the user can invoke it.
-- **Subagent roles.** Define named roles in **Settings → Subagent roles**. Each role has a preset, model, reasoning effort, and a list of blocked tools. The assistant picks a role with the `subagent_role` tool. The bundle also ships a **Read-only** preset (`dsh-plus-read-only`) for roles such as reviewers and explorers.
+- **Subagent roles.** Define named roles in **Settings → Subagent roles**. Each role has a preset, model, reasoning effort, optional behavior instructions, and a list of blocked tools. The assistant picks a role with the `subagent_role` tool, and the role’s instructions are given to the child with its task. Collapsed roles show their description on one truncated line. The bundle also ships a **Read-only** preset (`dsh-plus-read-only`) for roles such as reviewers and explorers.
 
 ## Install
 
@@ -43,7 +43,7 @@ The new pages appear under **Settings**. Delete and rename actions appear in the
 - **Chat and Minimal presets are limited.** They don't load `AGENTS.md`, don't get automatic memory notes or the memory tools, and don't expose `subagent_role`. Rich diagrams still render if the model writes the block.
 - **Read-only preset.** It allows only `read`, `read_image`, `glob`, `grep`, `skill`, `memory_search`, and `memory_read`. It has no shell, write, edit, `apply_patch`, `memory_save`, or `subagent_role` tool, so it cannot change workspace files or spawn further roles. It reads project skills and `AGENTS.md`.
 - **Automatic memory saving makes an extra model call.** After an idle turn, the configured model receives a bounded conversation excerpt and recent notes and writes new notes. Compaction auto-save reuses DSH's summary with no extra call. Both can be turned off in **Settings → Memory vault**.
-- **Roles are tool limits, not a sandbox.** The parent can still start a generic subagent, and a tool added to a preset later stays allowed unless you deny it.
+- **Roles are prompt guidance and tool limits, not a sandbox.** The parent can still start a generic subagent, and a tool added to a preset later stays allowed unless you deny it.
 - **Deleting a session is permanent.** Memory notes are kept, and forks are not deleted.
 - **Memory notes are plain text.** They live locally and can end up in session logs when injected.
 - **Remote access gives full owner access.** Turning it off closes the listener but does not sign out devices already signed in; sign them out from **Settings → Remote connection** in a remote browser.
@@ -72,7 +72,7 @@ for file in host/*.js; do node --check "$file"; done
 node --test test/
 ```
 
-The tests cover the memory vault, AI Rename, git status, and the skill catalog. Reload the plugin in DSH Desktop to try your changes.
+The tests cover the memory vault, AI Rename, git status, the skill catalog, and subagent roles. Reload the plugin in DSH Desktop to try your changes.
 
 Feature settings are ordered alphabetically by display name. Keep the feature keys and section order values in `client.js`, the feature defaults and labels in `host/features.js`, and the feature lists in the README, docs, and locale in the same order. See [docs/DETAIL.md](docs/DETAIL.md#maintenance).
 
@@ -81,7 +81,7 @@ Feature settings are ordered alphabetically by display name. Keep the feature ke
 - `host/`: plugin code that runs in DSH (features, remote access, memory, roles, AI Rename, diagrams, git status).
 - `client.js`: settings pages, menus, the diagram renderer, and the Git status section.
 - `docs/DETAIL.md`: full behavior, limits, and API details.
-- `test/`: focused tests for the memory vault, AI Rename, and git status.
+- `test/`: focused tests for the memory vault, AI Rename, git status, the skill catalog, and subagent roles.
 - `assets/`: screenshots and icon.
 
 ## License

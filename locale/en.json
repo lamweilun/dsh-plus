@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "DSH Plus",
-    "description": "Owner tools for DeepSeek Harness Desktop: AI session renaming, a Git status section in the Session panel, global instruction editing, a local memory vault, remote access, self-contained HTML diagrams, session deletion, a skill catalog across DSH skill folders, and subagent roles with per-role tool restrictions. Feature switches are in Settings → DSH Plus.",
+    "description": "Owner tools for DeepSeek Harness Desktop: AI session renaming, a Git status section in the Session panel, global instruction editing, a local memory vault, remote access, self-contained HTML diagrams, session deletion, a skill catalog across DSH skill folders, and subagent roles with per-role behavior instructions and tool restrictions. Feature switches are in Settings → DSH Plus.",
     "detail": "docs/DETAIL.md"
   }
 }

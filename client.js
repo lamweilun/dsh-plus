@@ -157,13 +157,15 @@ window.__ModuleLoader__.load({
       },
       roles: {
         title: 'Subagent roles',
-        description: 'Define named subagents the assistant can choose when it delegates work. Each role fixes an agent preset (prompt, tools, and skills), an LLM provider, a model, a reasoning effort, and which tools the role may use. The assistant chooses the role; there is no manual role picker.',
-        liveNote: 'Changes apply after Save. Subagents already running keep the composition they were created with. Resumed role subagents use the role’s current denied tools. Disabled roles are not offered to the assistant.',
+        description: 'Define named subagents the assistant can choose when it delegates work. Each role fixes an agent preset (prompt, tools, and skills), optional behavior instructions, an LLM provider, a model, a reasoning effort, and which tools the role may use. The assistant chooses the role; there is no manual role picker.',
+        liveNote: 'Changes apply after Save. Subagents already running keep the composition they were created with. Resumed role subagents use the role’s current instructions and denied tools. Disabled roles are not offered to the assistant.',
         add: 'Add role',
         empty: 'No roles configured.',
         newRole: 'New role',
         name: 'Name',
         descriptionLabel: 'Description',
+        instructionsLabel: 'Instructions',
+        instructionsHint: 'Given to this role’s subagents as behavior guidance. The agent preset still supplies the base prompt, tools, and skills. Up to 8000 characters.',
         preset: 'Agent preset',
         provider: 'Provider',
         model: 'Model',
@@ -435,6 +437,7 @@ window.__ModuleLoader__.load({
     const DIAGRAM_MAX_HEIGHT = 1200
     const DIAGRAM_MAX_PASSES = 5
     const MAX_DENY_TOOLS = 100
+    const MAX_ROLE_INSTRUCTIONS = 8000
     const DIAGRAM_CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; media-src data:; script-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"
 
     function diagramHeight(meta) {
@@ -629,7 +632,9 @@ window.__ModuleLoader__.load({
 .dsh-plus-empty{margin:0;font-size:14px;line-height:22px;color:var(--dsw-alias-label-secondary)}
 .dsh-plus-role{border:0.5px solid var(--dsw-alias-border-l1);border-radius:12px;background:var(--dsw-alias-bg-layer-1);padding:16px;display:flex;flex-direction:column;gap:12px}
 .dsh-plus-role-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
-.dsh-plus-role-title{display:flex;align-items:center;gap:8px;min-width:0}
+.dsh-plus-role-title{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 0}
+.dsh-plus-role-title .dsh-plus-item-name{flex:0 0 auto}
+.dsh-plus-role-summary{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--dsw-alias-label-secondary)}
 .dsh-plus-role-body{display:flex;flex-direction:column;gap:12px}
 .dsh-plus-role-toggle{appearance:none;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:22px;height:22px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}
 .dsh-plus-role-toggle:hover{background:var(--dsw-alias-bg-layer-2)}
@@ -2051,6 +2056,7 @@ window.__ModuleLoader__.load({
         ...(role.id === undefined || role.id === null ? {} : { id: role.id }),
         name: role.name,
         description: role.description,
+        instructions: role.instructions ?? '',
         enabled: role.enabled,
         agentPreset: role.agentPreset,
         provider: role.provider,
@@ -2204,7 +2210,10 @@ window.__ModuleLoader__.load({
               onClick: onToggleCollapsed,
             },
               iconSvg(14, h('path', { d: collapsed ? 'M9 6l6 6-6 6' : 'M6 9l6 6 6-6' }))),
-            h('h3', { className: 'dsh-plus-item-name' }, role.name.length > 0 ? role.name : t('roles.newRole'))),
+            h('h3', { className: 'dsh-plus-item-name' }, role.name.length > 0 ? role.name : t('roles.newRole')),
+            collapsed && role.description.length > 0
+              ? h('span', { className: 'dsh-plus-role-summary', title: role.description }, role.description)
+              : null),
           h('div', { className: 'dsh-plus-actions' },
             role.id === undefined ? null : h('span', { className: 'dsh-plus-role-id' }, `${t('roles.roleId')}: ${role.id}`),
             h('button', {
@@ -2243,6 +2252,18 @@ window.__ModuleLoader__.load({
             value: role.description,
             disabled: saving,
             onChange: event => { onChange({ ...role, description: event.target.value }) },
+          })),
+        h('div', { className: 'dsh-plus-field' },
+          h('span', labelProps(t('roles.instructionsLabel'))),
+          h('p', { className: 'dsh-plus-text' }, t('roles.instructionsHint')),
+          h('textarea', {
+            id: fieldId('instructions'),
+            className: 'dsh-plus-input',
+            rows: 4,
+            maxLength: MAX_ROLE_INSTRUCTIONS,
+            value: role.instructions ?? '',
+            disabled: saving,
+            onChange: event => { onChange({ ...role, instructions: event.target.value }) },
           })),
         h('div', { className: 'dsh-plus-grid' },
           h('label', { className: 'dsh-plus-field' },
@@ -2414,6 +2435,7 @@ window.__ModuleLoader__.load({
             _key: key,
             name: '',
             description: '',
+            instructions: '',
             enabled: true,
             agentPreset: preset,
             provider,
