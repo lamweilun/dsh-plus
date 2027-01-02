@@ -866,6 +866,7 @@ export class MemoryStore {
     try {
       db.exec('BEGIN IMMEDIATE')
       db.exec('DELETE FROM memory_entries')
+      db.exec("INSERT INTO memory_entries_fts(memory_entries_fts) VALUES('optimize')")
       db.exec('COMMIT')
       db.exec('VACUUM')
     } catch (error) {

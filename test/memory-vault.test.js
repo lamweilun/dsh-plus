@@ -233,6 +233,25 @@ test('deleting a memory shrinks the database file', () => {
   }
 })
 
+test('clearing memories shrinks the database file', () => {
+  const fixture = temporaryStore()
+  const empty = temporaryStore()
+  try {
+    fixture.store.saveMemory({ title: 'Remove', content: 'x'.repeat(15000) })
+    const before = fixture.store.state().usage.mainBytes
+    empty.store.clear()
+    const baseline = empty.store.state().usage.mainBytes
+    const cleared = fixture.store.clear()
+    assert.equal(cleared.counts.memories, 0)
+    assert.ok(before > baseline, `${before} > ${baseline}`)
+    assert.equal(cleared.usage.mainBytes, baseline)
+    assert.equal(fixture.store.search(queryTerms('Remove'), 5).length, 0)
+  } finally {
+    fixture.remove()
+    empty.remove()
+  }
+})
+
 test('removes legacy checkpoints when opening a version 1 vault', () => {
   const fixture = temporaryStore()
   try {
