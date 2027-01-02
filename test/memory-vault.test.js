@@ -216,6 +216,23 @@ test('reads, updates, and deletes memories with conflict detection', () => {
   }
 })
 
+test('deleting a memory shrinks the database file', () => {
+  const fixture = temporaryStore()
+  try {
+    const kept = fixture.store.saveMemory({ title: 'Keep', content: 'Kept.' })
+    const removed = fixture.store.saveMemory({ title: 'Remove', content: 'x'.repeat(15000) })
+    const before = fixture.store.state().usage.mainBytes
+    assert.deepEqual(fixture.store.deleteEntry(removed.id), { id: removed.id })
+    const state = fixture.store.state()
+    assert.equal(state.counts.memories, 1)
+    assert.ok(state.usage.mainBytes < before, `${state.usage.mainBytes} < ${before}`)
+    assert.equal(fixture.store.getEntry(kept.id).content, 'Kept.')
+    assert.equal(fixture.store.search(queryTerms('Remove'), 5).length, 0)
+  } finally {
+    fixture.remove()
+  }
+})
+
 test('removes legacy checkpoints when opening a version 1 vault', () => {
   const fixture = temporaryStore()
   try {

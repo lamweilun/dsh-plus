@@ -734,7 +734,9 @@ export class MemoryStore {
     try {
       const result = db.prepare('DELETE FROM memory_entries WHERE id = ?').run(entryId)
       if (result.changes === 0) throw new MemoryVaultError('memory/not-found', 'No memory with that id exists.', 404)
+      db.exec("INSERT INTO memory_entries_fts(memory_entries_fts) VALUES('optimize')")
       db.exec('COMMIT')
+      db.exec('VACUUM')
       return { id: entryId }
     } catch (error) {
       try { db.exec('ROLLBACK') } catch {}
