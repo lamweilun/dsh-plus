@@ -2419,7 +2419,7 @@ window.__ModuleLoader__.load({
             provider,
             model,
             denyTools: [],
-            _collapsed: true,
+            _collapsed: false,
           },
         ])
         setNote(null)
