@@ -10,6 +10,7 @@ const MAX_DENY_TOOLS = 100
 const MAX_TOOL_NAME = 128
 const DENIED_TOOLS_TEXT_MAX = 240
 const ROLE_TOOL_NAME = 'subagent_role'
+const ROLE_GUIDANCE_SECTION = 'dsh-plus:subagent-roles'
 const CHILD_NAME = /^[a-z][a-z0-9-]{0,31}$/
 const ROLE_LABEL_PATTERN = /\(dsh-plus role:([a-z0-9][a-z0-9-]{0,63})\)$/
 
@@ -413,9 +414,13 @@ export async function saveRoles(ctx, config, body) {
   return { roles }
 }
 
+function shortRoleDescription(role) {
+  return role.description.length > 240 ? `${role.description.slice(0, 237)}...` : role.description
+}
+
 function roleToolDescription(roles) {
   const lines = roles.map(role => {
-    const description = role.description.length > 240 ? `${role.description.slice(0, 237)}...` : role.description
+    const description = shortRoleDescription(role)
     const deniedText = role.denyTools.join(', ')
     const denied = role.denyTools.length === 0
       ? ''
@@ -423,12 +428,26 @@ function roleToolDescription(roles) {
     return `- ${role.id} — ${role.name}${description.length > 0 ? `: ${description}` : ''}${denied}`
   })
   return [
-    'Delegate a self-contained task to one of the configured subagent roles.',
+    'Use this instead of `subagent` for a fresh, self-contained delegation whenever one of the enabled roles below fits the task.',
+    'If no enabled role fits, use `subagent`. Use `subagent_fork` when the child needs this conversation’s completed steps.',
     'The role fixes the child agent preset, LLM provider, model, and reasoning effort.',
     'The child also receives the role’s saved behavior instructions.',
     'This tool has no model, provider, or effort fields; choose only a role and the task.',
     'The child does not share this conversation, so include everything it needs.',
     'The tool returns immediately; the runtime delivers the child result when it finishes.',
+    'Enabled roles:',
+    ...lines,
+  ].join('\n')
+}
+
+function roleGuidanceText(roles) {
+  const lines = roles.map(role => {
+    const description = shortRoleDescription(role)
+    return `- ${role.id} — ${role.name}${description.length > 0 ? `: ${description}` : ''}`
+  })
+  return [
+    `Prefer \`${ROLE_TOOL_NAME}\` over \`subagent\` for fresh, self-contained delegation whenever one of the enabled roles below fits the task. If no enabled role fits, use \`subagent\`. Use \`subagent_fork\` when the child needs this conversation’s completed steps.`,
+    'Start independent delegations together in one assistant message and continue useful work while they run. When only waiting for their results remains, end your turn instead of sleeping or polling; the next result starts a new turn.',
     'Enabled roles:',
     ...lines,
   ].join('\n')
@@ -517,10 +536,10 @@ export function registerRoleTool(ctx, config) {
         isConcurrencySafe: () => true,
         host: 'independent',
         guidance: {
-          section: 'tool:subagent',
+          section: ROLE_GUIDANCE_SECTION,
           order: 'TOOL_SUBAGENT',
           retirement: 'The subagent role delegation tool is no longer available. Its instructions no longer apply.',
-          text: 'Use `subagent_role` for a configured role. The role fixes its agent preset, provider, model, and reasoning effort. Choose a role id from the enabled roles listed in the tool description.',
+          text: roleGuidanceText(roles),
         },
         async execute(args, exec) {
           if (!featureEnabled(config, 'subagentRoles')) throw new Error('The subagent roles feature is disabled.')
@@ -649,7 +668,7 @@ export function registerRoleTool(ctx, config) {
     }
     const hideInPreset = agent => {
       const preset = currentPreset(scope, agent)
-      const hidden = preset === 'chat' || preset === 'minimal'
+      const hidden = preset === 'chat' || preset === 'minimal' || preset === 'dsh-plus-read-only'
       const existing = restrictions.get(agent.id)
       if (hidden && existing === undefined) {
         const tools = agent.ctx.get('tools')

@@ -40,17 +40,28 @@ function savingContext() {
   return { ctx, saved: () => saved }
 }
 
-function roleContext(config) {
+function roleContext(config, presetOf = () => undefined) {
   const handlers = new Map()
   const identities = new Map()
+  const tools = []
   const scope = {
     logger: { warn() {} },
     tools: {
-      register() {
-        return () => {}
+      register(definition) {
+        tools.push(definition)
+        return () => {
+          const index = tools.indexOf(definition)
+          if (index >= 0) tools.splice(index, 1)
+        }
       },
     },
     get(name) {
+      if (name === 'agentPresets') {
+        return {
+          composedPreset: context => presetOf(context),
+          presetForSession: () => undefined,
+        }
+      }
       if (name === 'sessionProjections') {
         return {
           getProjections(session) {
@@ -77,6 +88,7 @@ function roleContext(config) {
     },
   }, config)
   return {
+    tools,
     emit(name, payload) {
       for (const callback of handlers.get(name) ?? []) callback(payload)
     },
@@ -86,14 +98,21 @@ function roleContext(config) {
   }
 }
 
-function fakeAgent(id, origin, context) {
+function fakeAgent(id, origin, context, restrictions) {
   return {
     id,
     session: { header: { origin } },
     ctx: {
       get(name) {
         if (name === 'systemPrompt') return context
-        if (name === 'tools') return { restrict: () => () => {} }
+        if (name === 'tools') {
+          return {
+            restrict(filter) {
+              restrictions?.push(filter)
+              return () => {}
+            },
+          }
+        }
         return undefined
       },
     },
@@ -196,4 +215,37 @@ test('registerRoleTool injects a role child instructions only once and releases 
     '',
     'Updated instructions for the resumed child.',
   ].join('\n'))
+})
+
+test('registerRoleTool separates role guidance and states the role preference and fallback', () => {
+  const runtime = roleContext({
+    roles: [
+      role(),
+      role({ id: 'coder', name: 'Coder', description: 'Implements scoped changes.' }),
+    ],
+  })
+  assert.equal(runtime.tools.length, 1)
+  const definition = runtime.tools[0]
+  assert.equal(definition.name, 'subagent_role')
+  assert.equal(definition.guidance.section, 'dsh-plus:subagent-roles')
+  assert.equal(definition.guidance.order, 'TOOL_SUBAGENT')
+  assert.equal(definition.guidance.text, [
+    'Prefer `subagent_role` over `subagent` for fresh, self-contained delegation whenever one of the enabled roles below fits the task. If no enabled role fits, use `subagent`. Use `subagent_fork` when the child needs this conversation’s completed steps.',
+    'Start independent delegations together in one assistant message and continue useful work while they run. When only waiting for their results remains, end your turn instead of sleeping or polling; the next result starts a new turn.',
+    'Enabled roles:',
+    '- reviewer — Reviewer: Reviews changes before they land.',
+    '- coder — Coder: Implements scoped changes.',
+  ].join('\n'))
+  assert.match(definition.description, /Use this instead of `subagent` for a fresh, self-contained delegation/)
+  assert.match(definition.description, /If no enabled role fits, use `subagent`\. Use `subagent_fork` when the child needs this conversation’s completed steps\./)
+  assert.match(definition.description, /- reviewer — Reviewer: Reviews changes before they land\./)
+  assert.match(definition.description, /- coder — Coder: Implements scoped changes\./)
+})
+
+test('registerRoleTool hides subagent_role in Read-only sessions', () => {
+  const restrictions = []
+  const readOnly = fakeAgent('read-only-1', 'user', undefined, restrictions)
+  const runtime = roleContext({ roles: [role()] }, context => (context === readOnly.ctx ? 'dsh-plus-read-only' : undefined))
+  runtime.emit('agent/created', { agent: readOnly })
+  assert.deepEqual(restrictions, [{ deny: ['subagent_role'] }])
 })
